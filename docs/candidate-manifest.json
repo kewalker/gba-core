@@ -338,7 +338,7 @@
     },
     {
       "path": "src/rtl/memory/gba_memory_map.sv",
-      "sha256": "b4cb79bd0d6b1e30d7a726b909374cb340e2c2e3f9f2a33cc7e6d058318c2aef",
+      "sha256": "b54e6eef66b136ca61689b7f3ef9476903bc424b992a79ee8ac6438165d1c29a",
       "kind": "qualified-source"
     },
     {
@@ -593,7 +593,7 @@
     },
     {
       "path": "src/rtl/top/gba_cycle_scheduler.sv",
-      "sha256": "9fb9c29cd9da1cf724d2d9bb47afc6467d7e43c6822d64b0914e864a8512c9df",
+      "sha256": "3cba4fe6fe6b9357cd6d33d3eaa1937bb7bc9341615ce5ac50a4843f4837e13b",
       "kind": "qualified-source"
     },
     {

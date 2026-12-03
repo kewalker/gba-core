@@ -968,7 +968,10 @@ module gba_memory_map #(
     reg [1:0] io_write_size;
     wire io_write_now=io_write_pending && (io_write_from_dma ? dma_active : !dma_active);
     wire cpu_io_write_now=io_write_now && !io_write_from_dma;
-    assign io_tick_hold=io_write_now;
+    // A pending write always lands on the next clock (DMA cannot start while a
+    // CPU write is pending, and a DMA write holds DMA active), so the pending
+    // register itself is the hold, without the DMA ownership term.
+    assign io_tick_hold=io_write_pending;
     always_ff @(posedge clk) begin
         if(reset) io_write_pending<=0;
         else if(io_write_now) io_write_pending<=0;

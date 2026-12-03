@@ -60,20 +60,17 @@ module gba_cycle_scheduler #(
 `endif
     reg [11:0] debt;
     reg [11:0] maximum_debt;
+    // Clock raise step 2c: whether a clock ticks is decided one clock early
+    // from the next phase value and held in tick_due_next, so gba_tick, the
+    // enable of every guest counter, comes from registers. At a fixed rate
+    // the tick sequence is unchanged; Max pacing reacts one clock later.
+    reg tick_due_next;
 `ifdef GBK_SAVESTATE
     wire state_frozen=state_hold===1'b1;
     assign state_valid=!reset && state_frozen && state_addr<7;
-`ifdef GBK_FAST_FORWARD
-    wire tick_due=!state_frozen && phase>=tick_threshold;
+    wire tick_due=!state_frozen && tick_due_next;
 `else
-    wire tick_due=!state_frozen && phase>=TICK_DENOMINATOR-TICK_NUMERATOR;
-`endif
-`else
-`ifdef GBK_FAST_FORWARD
-    wire tick_due=phase>=tick_threshold;
-`else
-    wire tick_due=phase>=TICK_DENOMINATOR-TICK_NUMERATOR;
-`endif
+    wire tick_due=tick_due_next;
 `endif
     assign gba_tick=tick_due && tick_hold!==1'b1;
     wire tick_postponed=tick_due && tick_hold===1'b1;
@@ -221,6 +218,32 @@ module gba_cycle_scheduler #(
             endcase
         end
     end
+    reg [PHASE_BITS-1:0] phase_next;
+    always @* begin
+        phase_next=phase;
+        if(reset) phase_next=0;
+`ifdef GBK_SAVESTATE
+        else if(state_frozen) begin
+            if(state_write && state_valid && state_addr==4'd0) phase_next=PHASE_BITS'(state_wdata);
+        end
+`endif
+        else begin
+`ifdef GBK_FAST_FORWARD
+            // Max requests a tick every clock and cannot catch up, so a
+            // postponed Max tick is dropped instead of accumulating.
+            phase_next=gba_tick ? phase-tick_threshold :
+                tick_postponed && tick_increment>=TICK_DENOMINATOR ? phase : phase+tick_increment;
+`else
+            phase_next=gba_tick ? phase-(TICK_DENOMINATOR-TICK_NUMERATOR) : phase+TICK_NUMERATOR;
+`endif
+        end
+    end
+    always @(posedge clk)
+`ifdef GBK_FAST_FORWARD
+        tick_due_next<=!reset && phase_next>=tick_threshold;
+`else
+        tick_due_next<=!reset && phase_next>=TICK_DENOMINATOR-TICK_NUMERATOR;
+`endif
     always @(posedge clk) begin
         if(reset) begin
             phase<=0;debt<=0;maximum_debt<=0;
@@ -262,14 +285,7 @@ module gba_cycle_scheduler #(
 `endif
         end else begin
             pending_cpu_charge<=cpu_charge;pending_dma_charge<=dma_charge;
-`ifdef GBK_FAST_FORWARD
-            // Max requests a tick every clock and cannot catch up, so a
-            // postponed Max tick is dropped instead of accumulating.
-            phase<=gba_tick ? phase-tick_threshold :
-                tick_postponed && tick_increment>=TICK_DENOMINATOR ? phase : phase+tick_increment;
-`else
-            phase<=gba_tick ? phase-(TICK_DENOMINATOR-TICK_NUMERATOR) : phase+TICK_NUMERATOR;
-`endif
+            phase<=phase_next;
             debt<=next_debt>4095 ? 12'hfff : next_debt[11:0];
             if(next_debt>maximum_debt) maximum_debt<=next_debt>4095 ? 12'hfff : next_debt[11:0];
             dma_previous<=dma_active;
