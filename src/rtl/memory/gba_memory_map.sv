@@ -374,7 +374,7 @@ module gba_memory_map #(
     reg [31:0] native_cpu_response_data;
 `endif
 `ifdef GBK_SAVESTATE
-    assign state_transactions_idle=read_state==0 && !cart_port_busy && !ewram_port_busy &&
+    assign state_transactions_idle=read_state==0 && !io_write_pending && !cart_port_busy && !ewram_port_busy &&
         !cart_cpu_response_valid && !cart_dma_response_valid &&
 `ifdef GBK_GAMEPAK_NATIVE_BUS
         !native_cpu_response_valid &&
@@ -508,11 +508,11 @@ module gba_memory_map #(
             end else begin
                 display_dot <= display_next[10:0];
             end
-            if (req && write && addr[31:24] == 8'h04 && addr[15:1] == (16'h0004 >> 1)) begin
-                case (size)
-                    2'b00: if (addr[0]) dispstat_control[15:8] <= wdata[7:0];
-                           else         dispstat_control[7:0]  <= wdata[7:0];
-                    default: dispstat_control <= wdata[15:0];
+            if (io_write_now && io_write_addr[15:1] == (16'h0004 >> 1)) begin
+                case (io_write_size)
+                    2'b00: if (io_write_addr[0]) dispstat_control[15:8] <= io_write_data[7:0];
+                           else         dispstat_control[7:0]  <= io_write_data[7:0];
+                    default: dispstat_control <= io_write_data[15:0];
                 endcase
             end
         end
@@ -950,6 +950,28 @@ module gba_memory_map #(
             endcase
         end
     endfunction
+    // Clock raise step 2a: a CPU I/O register write is captured here and
+    // performed on the next clock, so the requester's address and data reach
+    // the registers through one register stage. It is acknowledged when it is
+    // performed; the CPU holds a write until then, and the held copy is not
+    // captured twice. DMA cannot start while a CPU I/O write is captured or
+    // pending, so CPU and DMA writes keep their original order.
+    wire cpu_io_write_request=!dma_active && req && write && hit_io;
+    reg io_write_pending;
+    reg [31:0] io_write_addr,io_write_data;
+    reg [1:0] io_write_size;
+    wire io_write_now=io_write_pending && !dma_active;
+    always_ff @(posedge clk) begin
+        if(reset) io_write_pending<=0;
+        else if(io_write_now) io_write_pending<=0;
+        else if(!io_write_pending && cpu_io_write_request) begin
+            io_write_pending<=1;io_write_addr<=addr;io_write_data<=wdata;io_write_size<=size;
+        end
+    end
+    wire io_write_timer=io_write_now && io_write_addr[15:0]>=16'h0100 && io_write_addr[15:0]<=16'h010F;
+    wire io_write_interrupt=io_write_now && ((io_write_addr[15:2]==(16'h0200 >> 2)) ||
+        (io_write_addr[15:2]==(16'h0208 >> 2)));
+    wire io_write_dma=io_write_now && io_write_addr[15:0]>=16'h00B0 && io_write_addr[15:0]<=16'h00DF;
     // Merge each register locally. Feeding a shared readback mux into every
     // write port wastes logic and routing on the nearly full Pocket FPGA.
 `ifdef GBK_SAVESTATE
@@ -967,15 +989,15 @@ module gba_memory_map #(
 `else
     wire [31:0] shared_io_word=io_word(state_ppu_access ? state_ppu_io_addr : pending_addr);
 `endif
-    wire [31:0] display_io_addr=state_ppu_config_write ? state_ppu_io_addr : dma_active ? dma_addr : addr;
-    wire [31:0] display_io_data=state_ppu_config_write ? state_reg_wdata : dma_active ? dma_wdata : wdata;
-    wire [1:0] display_io_size=state_ppu_config_write ? 2'd2 : dma_active ? dma_size : size;
-    wire display_io_write=state_ppu_config_write || (dma_active ? dma_req && dma_write && dma_ready_signal && dma_addr[31:24]==8'h04 : req && write && hit_io);
+    wire [31:0] display_io_addr=state_ppu_config_write ? state_ppu_io_addr : dma_active ? dma_addr : io_write_addr;
+    wire [31:0] display_io_data=state_ppu_config_write ? state_reg_wdata : dma_active ? dma_wdata : io_write_data;
+    wire [1:0] display_io_size=state_ppu_config_write ? 2'd2 : dma_active ? dma_size : io_write_size;
+    wire display_io_write=state_ppu_config_write || (dma_active ? dma_req && dma_write && dma_ready_signal && dma_addr[31:24]==8'h04 : io_write_now);
 `else
-    wire [31:0] display_io_addr=dma_active ? dma_addr : addr;
-    wire [31:0] display_io_data=dma_active ? dma_wdata : wdata;
-    wire [1:0] display_io_size=dma_active ? dma_size : size;
-    wire display_io_write=dma_active ? dma_req && dma_write && dma_ready_signal && dma_addr[31:24]==8'h04 : req && write && hit_io;
+    wire [31:0] display_io_addr=dma_active ? dma_addr : io_write_addr;
+    wire [31:0] display_io_data=dma_active ? dma_wdata : io_write_data;
+    wire [1:0] display_io_size=dma_active ? dma_size : io_write_size;
+    wire display_io_write=dma_active ? dma_req && dma_write && dma_ready_signal && dma_addr[31:24]==8'h04 : io_write_now;
 `endif
     wire [31:0] io_aligned = align_store_data(display_io_data,display_io_size,display_io_addr[1:0]);
     wire [3:0] io_byteena = display_io_size==0 ? (4'b0001 << display_io_addr[1:0]) :
@@ -1073,7 +1095,8 @@ module gba_memory_map #(
                    (read_state == 3'd3) ||
                    (eeprom_cpu_read && eeprom_ready) ||
                    (req && write && hit_eeprom && eeprom_ready) ||
-                   (req && write && !hit_flash && !hit_eeprom && !(EXTERNAL_EWRAM && hit_ewram)) ||
+                   (req && write && !hit_io && !hit_flash && !hit_eeprom && !(EXTERNAL_EWRAM && hit_ewram)) ||
+                   (req && write && hit_io && io_write_now) ||
                    (req && write && hit_flash && flash_ready) ||
                    (EXTERNAL_EWRAM && req && write && hit_ewram && ewram_cpu_write_complete));
     // A delayed cartridge response belongs to the latched request, even
@@ -1466,8 +1489,9 @@ module gba_memory_map #(
 `endif
         .clk, .reset,
         .cycle_enable(peripheral_tick),
-        .req(req && hit_timer && !dma_active), .write, .addr,
-        .wdata, .size, .rdata(timer_rdata), .ready(timer_ready), .irq(timer_irq),
+        .req((req && !write && hit_timer && !dma_active) || io_write_timer), .write(io_write_now),
+        .addr(io_write_now ? io_write_addr : addr), .wdata(io_write_data),
+        .size(io_write_now ? io_write_size : size), .rdata(timer_rdata), .ready(timer_ready), .irq(timer_irq),
         .overflow_pulse(timer_overflow)
     );
 
@@ -1492,7 +1516,8 @@ module gba_memory_map #(
         .state_valid(state_irq_valid),.state_rdata(state_irq_rdata),
 `endif
         .clk, .reset,
-        .req(req && hit_interrupt && !dma_active), .write, .addr, .wdata, .size,
+        .req((req && !write && hit_interrupt && !dma_active) || io_write_interrupt), .write(io_write_now),
+        .addr(io_write_now ? io_write_addr : addr), .wdata(io_write_data), .size(io_write_now ? io_write_size : size),
         .debug_ie_if(runtime_ie_if), .debug_ime(runtime_ime),
         .vblank_irq, .hblank_irq, .vcount_irq, .timer_irq, .dma_irq(dma_completion_irq),
         .keypad_irq,.serial_irq,.gamepak_irq(cartridge_irq && rtc_enable_sync[1]),.stop_wake,
@@ -1509,13 +1534,14 @@ module gba_memory_map #(
 `endif
         .state_valid(state_dma_valid),.state_rdata(state_dma_rdata),
 `endif
-        .cpu_lock((cpu_bus_lock===1'b1) || guest_stopped),
+        .cpu_lock((cpu_bus_lock===1'b1) || guest_stopped || io_write_pending || cpu_io_write_request),
         .fifo_request(guest_stopped ? 2'b0 : audio_fifo_request),
         .vblank_trigger(vblank_trigger),
         .hblank_trigger((NATIVE_TIMING ? display_hblank_edge : display_dot == 11'd674) && vcount < 160),
         .clk, .reset,
-        .cfg_req(req && hit_dma), .cfg_write(write), .cfg_addr(addr),
-        .cfg_wdata(wdata), .cfg_size(size), .cfg_rdata(dma_cfg_rdata), .cfg_ready(dma_cfg_ready),
+        .cfg_req((req && !write && hit_dma) || io_write_dma), .cfg_write(io_write_now),
+        .cfg_addr(io_write_now ? io_write_addr : addr),
+        .cfg_wdata(io_write_data), .cfg_size(io_write_now ? io_write_size : size), .cfg_rdata(dma_cfg_rdata), .cfg_ready(dma_cfg_ready),
         .active(dma_active), .dma_req(dma_engine_req), .dma_write, .dma_size, .dma_addr,
         // A ready peripheral cannot acknowledge a cycle suppressed by the
         // native timing budget. Otherwise DMA skips writes while req is low.
