@@ -1,0 +1,121 @@
+# CPU clock raise: design note
+
+Status: design. Branch `feature/ff-cpu-speed`. Goal: run the execution
+domain (CPU, bus, memory map, DMA, timers, APU) at 66.56 MHz (PLL VCO
+798.72 MHz / 12), later 79.872 MHz (/10), instead of 39.936 MHz (/20).
+Fast-forward Max then ticks guest time up to ~4.0x (~4.8x) native instead of
+2.38x, and CPU-bound scenes speed up by the same factor provided clocks per
+instruction (CPI) do not rise.
+
+## Measured starting point
+
+Timing census: the 0.4.0 source fitted with only the PLL output changed
+(`build/cpu-census-66`, then `-66b` after step 1). At 66.56 MHz (15.02 ns):
+
+| Source -> destination | Endpoints | Worst |
+|---|---:|---:|
+| CPU -> CPU (register file r -> r: 1,594 paths) | 1,469 | -8.56 ns |
+| CPU -> cycle scheduler / prefetch model | 69 | -8.23 ns |
+| DMA -> memory map, serial, APU, OAM, IWRAM, Memories | ~1,600 | -7.73 ns |
+| Memories engine -> APU, RTC, CPU, DMA, timers, VRAM scheduler | ~1,700 | -7.17 ns |
+| CPU -> memory map, APU, RTC, DMA, VRAM scheduler, saves | ~1,800 | -6.89 ns |
+| APU -> audio output | 20 | -6.69 ns |
+
+At 39.936 MHz the same design has +1.4 ns slack, so every one of these is a
+path that just fits in 25 ns today. Step 1 (done, commit 5e365a3) moved the
+Memories register address behind a settled two-clock window; it removed one
+source but most endpoints are reached from several sources.
+
+## The two single-clock chains
+
+1. **CPU commit chain.** The worst path, 23.3 ns of data delay: PC r[15] ->
+   Thumb decode -> overlap decision (bus_valid) -> memory map IWRAM cache hit
+   -> back into the CPU -> mode/bank selection (bank_restore_mode,
+   high_switch_fiq) -> register-file write enable and data mux -> r[14]. The
+   core is a multi-cycle state machine with an IWRAM overlap shortcut: one
+   clock decodes, reads registers, shifts, adds, sets flags, resolves banking
+   and writes the flip-flop register file, and that clock also waits on the
+   bus response.
+
+2. **Bus access chain.** Requester state (CPU or DMA) -> address -> memory
+   map decode (hit_*) -> peripheral ready/read data -> back to the requester,
+   in one clock. Writes complete combinationally in the request clock.
+
+## Constraint: keep CPI
+
+Pipelining everything by one clock is not a win: 2 x 15.02 ns = 30 ns is
+slower than today's 25 ns single-clock access. The design keeps the hot
+cases at one clock per instruction / per access and pipelines only the
+rest.
+
+### Bus classification
+
+Stays one clock (made short, not pipelined):
+- IWRAM cache hit for CPU reads and instruction delivery from IWRAM.
+- Writes that only update a local register file entry.
+
+Gains a request register (one more clock; these already take several):
+- I/O register reads and writes (memory map decode, peripherals).
+- Palette, VRAM, OAM, BIOS, IWRAM miss.
+- Cartridge (ROM/save) and external EWRAM requests.
+- DMA address decode and ready (DMA already spends 2+ clocks per unit).
+- Memories register access (two-clock window, step 1).
+
+All masters already wait on ready/valid (CPU `bus_ready`, DMA
+`dma_ready_signal`, Memories `register_valid`), so an extra clock fits the
+protocol. Guest timing is unaffected: the cycle scheduler charges guest
+cycles separately from physical clocks.
+
+### CPU pipeline
+
+Convert the core to the ARM7TDMI's own three stages plus a registered
+write-back:
+
+| Stage | Work |
+|---|---|
+| Fetch | issue PC to the bus; IWRAM hit data returns the next clock |
+| Decode | decode, register-file read, operand select, shift amount |
+| Execute | barrel shift, ALU, flags, branch target, load/store address |
+| Write-back | bank selection and register-file / CPSR write |
+
+- Forwarding from execute and write-back results into decode operands keeps
+  dependent ALU instructions back to back.
+- Branches, exceptions, mode switches, loads to PC and multi-cycle classes
+  (LDM/STM, multiply, SWP) flush or stall exactly as today's state machine
+  sequences them; their guest cycle charges do not change.
+- The cycle accounting (CPU -> scheduler -> prefetch model) moves one
+  stage later: the cost is computed from registered decode results, and the
+  scheduler's lookahead bound already tolerates a one-clock delay in
+  charge arrival (it includes pending charges).
+
+## Clock-dependent constants
+
+Change together with the PLL: scheduler TICK_NUMERATOR/DENOMINATOR
+(16.777216/66.56 = 2048/8125), RTC CLOCK_HZ, EEPROM PROGRAM_CYCLES, serial
+fixed cable phase, playtime/audio pacing that counts CPU clocks, timing
+audit scripts with CPU-clock bounds.
+
+## Verification
+
+- CPU: dev repo CPU regression and the differential trace against the
+  current core (immediate and delayed responses, self-modifying code), with
+  cycle-charge equality per instruction.
+- Bus/DMA/cartridge/Memories: dev repo bus, DMA, 75 cartridge simulations,
+  native bus set, real-machine Memories roundtrip (byte-identical image).
+- Census at 66.56 MHz after every step; fit and the 27 audits at the target
+  clock; seed sweep.
+- Hardware: normal speed regression, fast-forward in CPU-bound scenes (Final
+  Fantasy I airship), Memories, saves, link cable.
+
+## Order
+
+1. Memories register address two-clock window (done).
+2. Bus: request register for slow targets; DMA decode register.
+3. CPU: registered write-back with forwarding (removes the bank/write-enable
+   tail from the commit chain).
+4. CPU: decode/execute split with forwarding; registered fetch response.
+5. Cycle accounting one stage later.
+6. Constants, PLL, census, seeds, hardware.
+
+Each step is functionally neutral at 39.936 MHz and is verified there before
+the clock changes.
