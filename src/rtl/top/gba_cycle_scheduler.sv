@@ -7,6 +7,10 @@ module gba_cycle_scheduler #(
     parameter bit REGION_PROFILE=0
 ) (
     input wire clk,reset,
+    // A registered I/O write is landing this clock. Its guest tick moves to
+    // the next clock so the write keeps its place before that tick, as when
+    // it completed in its request clock. The tick is postponed, not dropped.
+    input wire tick_hold,
 `ifdef GBK_FAST_FORWARD
     input wire fast_forward,
     input wire cpu_halted,
@@ -34,7 +38,9 @@ module gba_cycle_scheduler #(
     output wire gba_tick,cpu_allow,dma_allow,
     output wire [287:0] profile
 );
-    localparam PHASE_BITS=$clog2(TICK_DENOMINATOR);
+    // One spare bit lets the phase run past the threshold while a tick is
+    // postponed; it catches up on the following clocks.
+    localparam PHASE_BITS=$clog2(TICK_DENOMINATOR)+1;
     reg [PHASE_BITS-1:0] phase;
 `ifdef GBK_FAST_FORWARD
     // Shared fractional phase, unchanged physical clocks and guest charges.
@@ -58,17 +64,19 @@ module gba_cycle_scheduler #(
     wire state_frozen=state_hold===1'b1;
     assign state_valid=!reset && state_frozen && state_addr<7;
 `ifdef GBK_FAST_FORWARD
-    assign gba_tick=!state_frozen && phase>=tick_threshold;
+    wire tick_due=!state_frozen && phase>=tick_threshold;
 `else
-    assign gba_tick=!state_frozen && phase>=TICK_DENOMINATOR-TICK_NUMERATOR;
+    wire tick_due=!state_frozen && phase>=TICK_DENOMINATOR-TICK_NUMERATOR;
 `endif
 `else
 `ifdef GBK_FAST_FORWARD
-    assign gba_tick=phase>=tick_threshold;
+    wire tick_due=phase>=tick_threshold;
 `else
-    assign gba_tick=phase>=TICK_DENOMINATOR-TICK_NUMERATOR;
+    wire tick_due=phase>=TICK_DENOMINATOR-TICK_NUMERATOR;
 `endif
 `endif
+    assign gba_tick=tick_due && tick_hold!==1'b1;
+    wire tick_postponed=tick_due && tick_hold===1'b1;
     reg [5:0] pending_cpu_charge,pending_dma_charge;
     wire [12:0] accounted_debt={1'b0,debt}+pending_cpu_charge+pending_dma_charge;
     // Include the accounting pipeline in the budget so retiming never
@@ -255,7 +263,10 @@ module gba_cycle_scheduler #(
         end else begin
             pending_cpu_charge<=cpu_charge;pending_dma_charge<=dma_charge;
 `ifdef GBK_FAST_FORWARD
-            phase<=gba_tick ? phase-tick_threshold : phase+tick_increment;
+            // Max requests a tick every clock and cannot catch up, so a
+            // postponed Max tick is dropped instead of accumulating.
+            phase<=gba_tick ? phase-tick_threshold :
+                tick_postponed && tick_increment>=TICK_DENOMINATOR ? phase : phase+tick_increment;
 `else
             phase<=gba_tick ? phase-(TICK_DENOMINATOR-TICK_NUMERATOR) : phase+TICK_NUMERATOR;
 `endif

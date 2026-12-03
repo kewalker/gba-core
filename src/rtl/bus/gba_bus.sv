@@ -319,6 +319,7 @@ module gba_bus #(
     wire [31:0] research_fetch_pc;
 `endif
     wire cpu_allow,dma_allow,gba_tick;
+    wire io_tick_hold;
     wire timing_code,timing_thumb,timing_exec,timing_irq,timing_refill;
     wire [3:0] timing_internal_cycles;
     wire dma_timing_active,dma_timing_access,dma_timing_write;
@@ -330,7 +331,7 @@ module gba_bus #(
         .dma_active(dma_timing_active),.ewram_req,.ewram_ready,.ewram_write,
         .profile(debug_stall_profile));
     generate if(FAST_CPU) begin : native_execution
-        gba_cycle_scheduler #(.REGION_PROFILE(REGION_PROFILE),.LOOKAHEAD(EXECUTION_LOOKAHEAD)) scheduler(.clk,.reset,.cpu_req,.cpu_ready,.cpu_write,
+        gba_cycle_scheduler #(.REGION_PROFILE(REGION_PROFILE),.LOOKAHEAD(EXECUTION_LOOKAHEAD)) scheduler(.clk,.reset,.tick_hold(io_tick_hold),.cpu_req,.cpu_ready,.cpu_write,
 `ifdef GBK_FAST_FORWARD
             .fast_forward,
             .cpu_halted(execution_halted),
@@ -438,7 +439,7 @@ module gba_bus #(
         .rtc_host_epoch,.rtc_persistence_request,.rtc_persistence_operation,
         .rtc_persistence_payload,.rtc_persistence_acknowledge,.rtc_persistence_reply,
         .link_pins_in,.link_pins_out,.link_pins_dir,
-        .gba_tick,.dma_timing_allow(dma_allow),.dma_timing_active,.dma_timing_access,.dma_timing_write,
+        .gba_tick,.io_tick_hold,.dma_timing_allow(dma_allow),.dma_timing_active,.dma_timing_access,.dma_timing_write,
         .dma_timing_addr,.dma_timing_size,.timing_waitcnt,
         .save_load_read,.save_load_valid,.save_boot_ready,.save_fault,
         .save_mem_a,.save_mem_dq,.save_mem_oe_n,.save_mem_we_n,.save_mem_ub_n,.save_mem_lb_n,

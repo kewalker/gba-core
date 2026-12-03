@@ -54,6 +54,9 @@ module gba_memory_map #(
     output wire [16:0] display_position,
     output wire signed [15:0] audio_left, audio_right,
     input wire gba_tick,dma_timing_allow,
+    // A registered CPU I/O write lands this clock; the scheduler postpones
+    // its guest tick to keep the write before that tick.
+    output wire io_tick_hold,
     output wire dma_timing_active,dma_timing_access,dma_timing_write,
     output wire [31:0] dma_timing_addr,
     output wire [1:0] dma_timing_size,
@@ -961,6 +964,7 @@ module gba_memory_map #(
     reg [31:0] io_write_addr,io_write_data;
     reg [1:0] io_write_size;
     wire io_write_now=io_write_pending && !dma_active;
+    assign io_tick_hold=io_write_now;
     always_ff @(posedge clk) begin
         if(reset) io_write_pending<=0;
         else if(io_write_now) io_write_pending<=0;
