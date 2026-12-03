@@ -98,7 +98,7 @@
     },
     {
       "path": "src/fpga/core/core_constraints.sdc",
-      "sha256": "bf1b9f79cc1e5259a1ed68f6026b7d0eefb52d7a43295e67bcfa725f3a56f83c",
+      "sha256": "60d309320fcdf2e8b297e646aad9ad5701dfd72c0d346e9ac4891da498665a44",
       "kind": "qualified-source"
     },
     {
@@ -543,7 +543,7 @@
     },
     {
       "path": "src/rtl/state/gba_state_register_access.sv",
-      "sha256": "53cad4a2464c39e0d37bdfdbac08efa8ff8a6cf3b12217eb2cf314b6bbdeb2e9",
+      "sha256": "315faa9c3dcf1eab2676ab98c8c5d4e2350c51cb327b7b6e15ae95f815dc393d",
       "kind": "qualified-source"
     },
     {

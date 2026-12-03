@@ -9,6 +9,12 @@
 // home while sampling register_rdata[0]; a write shifts register_wdata[0] in.
 // The image word is bit-identical to the parallel layout. Once a ring starts
 // moving it always completes, so cancellation cannot leave it half-rotated.
+//
+// register_addr fans out to every peripheral. It is loaded from the lookup
+// ROM through a fabric register one clock before ACCESS, and ACCESS waits one
+// settling clock before it samples register_valid or writes. The address is
+// therefore stable for two clocks before any destination uses it, which the
+// state_register_multicycle.sdc two-cycle exception relies on.
 module gba_state_register_access #(
     parameter integer TIMEOUT_CYCLES=7425000
 )(
@@ -27,10 +33,10 @@ module gba_state_register_access #(
     input wire register_valid,
     input wire [31:0] register_rdata
 );
-    localparam IDLE=0,ACCESS=1,RESPONSE=2,SHIFT=3;
+    localparam IDLE=0,ACCESS=1,RESPONSE=2,SHIFT=3,LOOKUP=4;
     localparam WAIT_BITS=TIMEOUT_CYCLES>1 ? $clog2(TIMEOUT_CYCLES) : 1;
-    reg [1:0] phase=IDLE;
-    reg writing=0;
+    reg [2:0] phase=IDLE;
+    reg writing=0,settled=0;
     reg [WAIT_BITS-1:0] elapsed=0;
     function automatic [15:0] address_of(input [7:0] index);
         reg [7:0] group_address,index_base;
@@ -132,10 +138,12 @@ module gba_state_register_access #(
     initial for(integer index=0;index<256;index=index+1)
         addresses[index]={width_of(8'(index)),address_of(8'(index))};
     reg [5:0] width=0;
+    reg [21:0] lookup=0;
     reg [4:0] count=0;
     wire shifting=phase==SHIFT && {1'b0,count}<width;
     assign register_shift={writing,shifting};
 `else
+    reg [15:0] lookup=0;
     (* ramstyle="M10K" *) reg [15:0] addresses[0:255];
     initial for(integer index=0;index<256;index=index+1)
         addresses[index]=address_of(8'(index));
@@ -145,24 +153,31 @@ module gba_state_register_access #(
     assign request_ready=phase==IDLE;
     assign response_valid=phase==RESPONSE;
 `ifdef GBK_STATE_SERIAL
-    assign register_write=phase==ACCESS && writing && width==0 && held && !cancel && register_valid;
+    assign register_write=phase==ACCESS && settled && writing && width==0 && held && !cancel && register_valid;
 `else
-    assign register_write=phase==ACCESS && writing && held && !cancel && register_valid;
+    assign register_write=phase==ACCESS && settled && writing && held && !cancel && register_valid;
 `endif
     initial if(TIMEOUT_CYCLES<1)$error("Invalid register access timeout");
     always @(posedge clk)case(phase)
         IDLE:if(request_valid && request_ready)begin
-`ifdef GBK_STATE_SERIAL
-            {width,register_addr}<=addresses[request_addr[7:0]];
-`else
-            register_addr<=addresses[request_addr[7:0]];
-`endif
+            lookup<=addresses[request_addr[7:0]];
             register_wdata<=request_wdata;
             writing<=request_write;elapsed<=0;response_error<=0;response_rdata<=0;
             if(cancel || !held || !address_ok)begin response_error<=1;phase<=RESPONSE;end
+            else phase<=LOOKUP;
+        end
+        LOOKUP:begin
+`ifdef GBK_STATE_SERIAL
+            {width,register_addr}<=lookup;
+`else
+            register_addr<=lookup;
+`endif
+            settled<=0;
+            if(cancel || !held)begin response_error<=1;phase<=RESPONSE;end
             else phase<=ACCESS;
         end
         ACCESS:if(cancel || !held)begin response_error<=1;phase<=RESPONSE;end
+            else if(!settled)settled<=1;
 `ifdef GBK_STATE_SERIAL
             else if(register_valid && width!=0)begin count<=0;phase<=SHIFT;end
 `endif

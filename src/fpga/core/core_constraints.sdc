@@ -16,3 +16,5 @@ read_sdc core/save_sram_constraints.sdc
 # Raster and render clocks share one group only so the raster coordinate
 # paths audited at 30 ns can be bounded; every other crossing is cut there.
 read_sdc core/gamepak_render_target.sdc
+# Memories register accesses settle for two CPU clocks (see the RTL).
+read_sdc core/state_register_multicycle.sdc
