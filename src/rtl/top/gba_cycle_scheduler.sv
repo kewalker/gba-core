@@ -233,7 +233,11 @@ module gba_cycle_scheduler #(
 `ifdef GBK_FAST_FORWARD
             // Max requests a tick every clock and cannot catch up, so a
             // postponed Max tick is dropped instead of accumulating.
-            phase_next=gba_tick ? phase-tick_threshold :
+            // The tick was decided with the previous clock's rate. If the
+            // rate fell since, this clock's threshold can exceed the phase:
+            // floor at zero (a sub-tick remainder) instead of wrapping into
+            // a phase that would tick every clock.
+            phase_next=gba_tick ? (phase>=tick_threshold ? phase-tick_threshold : {PHASE_BITS{1'b0}}) :
                 tick_postponed && tick_increment>=TICK_DENOMINATOR ? phase : phase+tick_increment;
 `else
             phase_next=gba_tick ? phase-(TICK_DENOMINATOR-TICK_NUMERATOR) : phase+TICK_NUMERATOR;
