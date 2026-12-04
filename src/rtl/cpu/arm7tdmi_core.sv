@@ -310,6 +310,9 @@ module arm7tdmi_core #(
     // from the execute-stage shifter and address/writeback adder.
     reg [31:0] fetched_rm_value;
     reg fetched_rm_pc;
+    // Rn and Rs are read in the decode stage too, so execute starts from
+    // registered operands (no register-file read before the ALU).
+    reg [31:0] fetched_rn_value,fetched_rs_value;
     // Decode on the existing fetch-completion edge, alongside instr_reg.
     // This removes PC halfword selection and Thumb opcode classification
     // from the register-read -> shifter -> ALU execution path. No new cycle.
@@ -948,8 +951,10 @@ module arm7tdmi_core #(
     function automatic [31:0] rf_read(input [4:0] physical,input [29:0] written,newest,input [31:0] main_value,aux_value);
         rf_read=physical>=30 || !written[physical] ? 32'd0 : newest[physical] ? aux_value : main_value;
     endfunction
-    wire [4:0] rf_rn_physical=physical_from_code(rf_bank,shared_rn_index);
-    wire [4:0] rf_rs_physical=physical_from_code(rf_bank,shared_rs_index);
+    // The Rn and Rs ports serve the decode stage.
+    wire [11:0] d_read_indices=decode_read_indices(d_word,thumb,d_half);
+    wire [4:0] rf_rn_physical=physical_from_code(rf_bank,d_read_indices[11:8]);
+    wire [4:0] rf_rs_physical=physical_from_code(rf_bank,d_read_indices[3:0]);
     // Memories words 18-33 (banked SP/LR) and 35-44 (inactive R8-R12) read
     // and write their own slots through the Rd port.
     function automatic [4:0] state_physical(input [5:0] word);
@@ -979,11 +984,18 @@ module arm7tdmi_core #(
     // Registered: updated at the end of every clock from the next bank code
     // and the next table, so reads see no bank or table logic.
     reg [14:0] logical_live,logical_aux;
+    // A write in the decode-advance clock (logical index, current bank) is
+    // forwarded into the operand being read; aux wins over main, as in the
+    // file. Physical-index writes never coincide with decode (checked).
+    function automatic [31:0] forward_write(input [3:0] index,input [31:0] port_value);
+        forward_write=aux_write_enable && aux_write_index==index ? aux_write_data :
+            main_write_enable && main_write_index==index ? main_write_data : port_value;
+    endfunction
     function automatic [31:0] rf_port(input [3:0] index,input [14:0] live,aux,input [31:0] main_value,aux_value);
         rf_port=index==15 || !live[index] ? 32'd0 : aux[index] ? aux_value : main_value;
     endfunction
-    wire [31:0] rf_rn_value=rf_port(shared_rn_index,logical_live,logical_aux,rf_main_rn[rf_rn_physical],rf_aux_rn[rf_rn_physical]);
-    wire [31:0] rf_rs_value=rf_port(shared_rs_index,logical_live,logical_aux,rf_main_rs[rf_rs_physical],rf_aux_rs[rf_rs_physical]);
+    wire [31:0] rf_rn_value=rf_port(d_read_indices[11:8],logical_live,logical_aux,rf_main_rn[rf_rn_physical],rf_aux_rn[rf_rn_physical]);
+    wire [31:0] rf_rs_value=rf_port(d_read_indices[3:0],logical_live,logical_aux,rf_main_rs[rf_rs_physical],rf_aux_rs[rf_rs_physical]);
     wire [31:0] rf_rm_value=rf_port(fetch_rm_index[3:0],logical_live,logical_aux,rf_main_rm[rf_rm_physical],rf_aux_rm[rf_rm_physical]);
     wire [4:0] rf_sp_physical=physical_from_code(rf_bank,4'd13),rf_lr_physical=physical_from_code(rf_bank,4'd14);
     assign rf_sp_value=rf_port(4'd13,logical_live,logical_aux,rf_main_sp[rf_sp_physical],rf_aux_sp[rf_sp_physical]);
@@ -1047,6 +1059,28 @@ module arm7tdmi_core #(
     task automatic sim_poke_inactive_high(input [2:0] index,input [31:0] value);
         sim_poke_physical((rf_bank==3'd1 ? 5'd8 : 5'd13)+index,value);
     endtask
+    // Fixtures that inject an already-fetched instruction seed its decode-
+    // stage operands from the current registers.
+    task automatic sim_seed_operands;
+        begin
+            fetched_rn_value=sim_logical(fetched_read_indices[11:8]);
+            fetched_rs_value=sim_logical(fetched_read_indices[3:0]);
+        end
+    endtask
+    function automatic [63:0] sim_operands_of(input [31:0] word,input thumb_value,halfword);
+        reg [11:0] indices;
+        begin
+            indices=decode_read_indices(word,thumb_value,halfword);
+            sim_operands_of={sim_logical(indices[11:8]),sim_logical(indices[3:0])};
+        end
+    endfunction
+    // Decode-stage operands must equal an execute-time read.
+    always @(posedge clk) if(reset===1'b0 && exec_pending===1'b1 && !halted && ^instr_reg!==1'bx) begin
+        if(shared_rn_index!=15 && fetched_rn_value!==sim_logical(shared_rn_index))
+            $fatal(1,"decode-stage Rn r%0d=%h differs from execute-time %h (instr %h)",shared_rn_index,fetched_rn_value,sim_logical(shared_rn_index),instr_reg);
+        if(shared_rs_index!=15 && fetched_rs_value!==sim_logical(shared_rs_index))
+            $fatal(1,"decode-stage Rs r%0d=%h differs from execute-time %h (instr %h)",shared_rs_index,fetched_rs_value,sim_logical(shared_rs_index),instr_reg);
+    end
     task automatic sim_poke(input [3:0] index,input [31:0] value);
         if(index==15)r[15]=value; else sim_poke_physical(physical_from_code(rf_bank,index),value);
     endtask
@@ -1066,12 +1100,12 @@ module arm7tdmi_core #(
         // Putting state address selection on Rn fed it into Thumb multiply
         // and the execution ALU. This preserves four physical read selections.
         if(state_register_access && state_addr<15)shared_rd_index=state_addr[3:0];
-        arm_rn_value=shared_rn_index==15 ? r[15]+(thumb ? 32'd4 : 32'd8) : rf_rn_value;
+        arm_rn_value=shared_rn_index==15 ? r[15]+(thumb ? 32'd4 : 32'd8) : fetched_rn_value;
         arm_rm_value=read_rm_with_pc(r[15]+(thumb ? 32'd4 :
             (!instr[25] && instr[4] ? 32'd12 : 32'd8)));
         shared_raw_rn=shared_rn_index==15 ? r[15] : arm_rn_value;
         shared_raw_rm=read_rm_with_pc(r[15]);
-        shared_raw_rs=shared_rs_index==15 ? r[15] : rf_rs_value;
+        shared_raw_rs=shared_rs_index==15 ? r[15] : fetched_rs_value;
         shared_raw_rd=shared_rd_index==15 && !(state_register_access && state_banked_word) ? r[15] : rf_rd_value;
 `else
         arm_rn_value = read_with_pc(instr[19:16],r[15]+32'd8);
@@ -1535,7 +1569,7 @@ module arm7tdmi_core #(
             instr_reg <= 32'b0;
 `ifdef GBK_SAVESTATE
             fetched_read_indices<=0;fetched_overlap_safe<=0;
-            fetched_rm_value<=0;fetched_rm_pc<=0;
+            fetched_rm_value<=0;fetched_rm_pc<=0;fetched_rn_value<=0;fetched_rs_value<=0;
 `endif
             debug_instr_reg <= 32'b0;
             debug_add_instr <= 32'b0;
@@ -2447,9 +2481,10 @@ module arm7tdmi_core #(
             instr_reg<=d_word;
             fetched_overlap_safe<=d_safe;
 `ifdef GBK_SAVESTATE
-            fetched_read_indices<=decode_read_indices(d_word,thumb,d_half);
-            fetched_rm_value<=main_write_enable && main_write_index==fetch_rm_index &&
-                fetch_rm_index!=15 ? main_write_data : rf_rm_value;
+            fetched_read_indices<=d_read_indices;
+            fetched_rm_value<=forward_write(fetch_rm_index[3:0],rf_rm_value);
+            fetched_rn_value<=forward_write(d_read_indices[11:8],rf_rn_value);
+            fetched_rs_value<=forward_write(d_read_indices[3:0],rf_rs_value);
             fetched_rm_pc<=fetch_rm_index==15;
 `endif
 `ifdef GBK_CPU_OVERLAP
@@ -2472,8 +2507,11 @@ module arm7tdmi_core #(
             end
         end
 `ifdef GBK_SIM
-        if(!reset && decode_advance && aux_write_enable && aux_write_index==fetch_rm_index)
-            $fatal(1,"aux write to the decoding instruction's Rm");
+        if(!reset && decode_advance && ((main_write_enable && main_write_index==4'hf && main_write_physical!=5'd31) ||
+            (aux_write_enable && aux_write_index==4'hf && aux_write_physical!=5'd31)))
+            $fatal(1,"physical-index register write alongside decode");
+        if(!reset && decode_advance && (data_cycle || block_cycle || load_finish || block_finish || beat_valid || swap_active))
+            $fatal(1,"decode advanced during another instruction's data/block cycle");
         if(!reset && bus_ready && bus_valid && !data_cycle && !block_cycle && decode_pending && !decode_advance)
             $fatal(1,"fetch response while decode is occupied");
         if(!reset && instr_fetch_pending && (load_finish || block_finish || data_cycle || block_cycle))
