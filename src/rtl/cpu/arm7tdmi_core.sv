@@ -130,7 +130,23 @@ module arm7tdmi_core #(
         endcase
     end
 
-    logic [31:0] r[0:15];
+    // Clock raise step 3: registered write-back. Ordinary register writes
+    // (write_main/write_aux, index 0-14) land in r_store one clock after the
+    // instruction that made them; r[] forwards a pending write, so every read
+    // sees the architectural value with no added cycle. Direct writes (PC,
+    // banking, exception links) still go straight to r_store and, being later
+    // in the same clock, override a pending write as program order requires.
+    logic [31:0] r_store[0:15];
+    reg wb_main_enable,wb_aux_enable;
+    reg [3:0] wb_main_index,wb_aux_index;
+    reg [31:0] wb_main_data,wb_aux_data;
+    wire [31:0] r[0:15];
+    genvar rf_index;
+    generate for(rf_index=0;rf_index<16;rf_index=rf_index+1) begin : register_forward
+        if(rf_index==15) assign r[15]=r_store[15];
+        else assign r[rf_index]=wb_aux_enable && wb_aux_index==rf_index ? wb_aux_data :
+            wb_main_enable && wb_main_index==rf_index ? wb_main_data : r_store[rf_index];
+    end endgenerate
     // One shared destination mux for ordinary register writes, plus the
     // second write needed by long multiply and transfer writeback. PC writes
     // stay at their original statement positions to retain branch precedence.
@@ -139,13 +155,13 @@ module arm7tdmi_core #(
     reg [31:0] main_write_data,aux_write_data;
     task automatic write_main(input [3:0] index,input [31:0] value);
         begin
-            if(index==15)r[15]<=value;
+            if(index==15)r_store[15]<=value;
             else begin main_write_enable=1;main_write_index=index;main_write_data=value;end
         end
     endtask
     task automatic write_aux(input [3:0] index,input [31:0] value);
         begin
-            if(index==15)r[15]<=value;
+            if(index==15)r_store[15]<=value;
             else begin aux_write_enable=1;aux_write_index=index;aux_write_data=value;end
         end
     endtask
@@ -389,7 +405,7 @@ module arm7tdmi_core #(
             restore_bank(current_spsr[4:0],saved_sp,saved_lr,1'b1);
             switch_high_regs(current_spsr[4:0]);
             cpsr<=current_spsr;thumb<=current_spsr[5];
-            r[15]<=current_spsr[5] ? {target[31:1],1'b0} : {target[31:2],2'b0};
+            r_store[15]<=current_spsr[5] ? {target[31:1],1'b0} : {target[31:2],2'b0};
             if(cpsr[4:0]==5'h12)begin
                 if(debug_irq_counts[15:0]!=16'hffff)debug_irq_counts[15:0]<=debug_irq_counts[15:0]+1'b1;
                 if(!first_irq_return_seen)begin first_irq_return_seen<=1;debug_first_irq_return_lr<=r[14];end
@@ -416,8 +432,8 @@ module arm7tdmi_core #(
             und_spsr<=cpsr;
             save_bank(r[13],r[14]);
             restore_bank(5'h1b,r[13],r[14],1'b0);
-            switch_high_regs(5'h1b); und_lr_bank<=r[15]+(thumb ? 2 : 4);r[14]<=r[15]+(thumb ? 2 : 4);
-            r[15]<=4;cpsr[4:0]<=5'h1b;cpsr[5]<=0;cpsr[7]<=1;thumb<=0;
+            switch_high_regs(5'h1b); und_lr_bank<=r[15]+(thumb ? 2 : 4);r_store[14]<=r[15]+(thumb ? 2 : 4);
+            r_store[15]<=4;cpsr[4:0]<=5'h1b;cpsr[5]<=0;cpsr[7]<=1;thumb<=0;
             exec_pending<=0;data_cycle<=0;block_cycle<=0;
         end
     endtask
@@ -1215,6 +1231,10 @@ module arm7tdmi_core #(
         bank_restore_enable=0;bank_restore_mode=0;bank_restore_lr=0;bank_same_sp=0;bank_same_lr=0;
         high_shadow_enable=0;high_shadow_fiq=0;high_shadow_index=0;high_shadow_data=0;
         main_write_enable=0;aux_write_enable=0;
+        // Retire the previous clock's ordinary writes first; any direct write
+        // later in this block is later in program order and overrides them.
+        if(wb_main_enable)r_store[wb_main_index]<=wb_main_data;
+        if(wb_aux_enable)r_store[wb_aux_index]<=wb_aux_data;
 `ifdef GBK_SAVESTATE
         // Disabled write ports have no destination or payload. Do not force
         // either to zero through the late bus-ready/commit condition before
@@ -1228,10 +1248,10 @@ module arm7tdmi_core #(
             transfer_addr <= 0;
             swap_active<=0;swap_write_phase<=0;swap_store<=0;swap_result<=0;
             transfer_writeback <= 0;
-            r[0] <= 0; r[1] <= 0; r[2] <= 0; r[3] <= 0;
-            r[4] <= 0; r[5] <= 0; r[6] <= 0; r[7] <= 0;
-            r[8] <= 0; r[9] <= 0; r[10] <= 0; r[11] <= 0;
-            r[12] <= 0; r[13] <= 0; r[14] <= 0; r[15] <= RESET_PC;
+            r_store[0] <= 0; r_store[1] <= 0; r_store[2] <= 0; r_store[3] <= 0;
+            r_store[4] <= 0; r_store[5] <= 0; r_store[6] <= 0; r_store[7] <= 0;
+            r_store[8] <= 0; r_store[9] <= 0; r_store[10] <= 0; r_store[11] <= 0;
+            r_store[12] <= 0; r_store[13] <= 0; r_store[14] <= 0; r_store[15] <= RESET_PC;
             cpsr <= 32'h000000D3;
             thumb <= 1'b0;
             data_cycle <= 1'b0;
@@ -1341,7 +1361,7 @@ module arm7tdmi_core #(
             // A second general-register write network wastes logic and routing.
             if(state_write && state_valid && state_addr<15)write_main(state_addr[3:0],state_wdata);
             else if(state_write && state_valid) case(state_addr)
-                6'd15:r[15]<=state_wdata;
+                6'd15:r_store[15]<=state_wdata;
                 6'd16:cpsr<=state_wdata;
                 6'd17:begin thumb<=state_wdata[0];irq_pending<=state_wdata[1];end
 `ifndef GBK_STATE_SERIAL
@@ -1580,12 +1600,12 @@ module arm7tdmi_core #(
             // SUBS PC,LR,#4 must resume at the interrupted next instruction
             // in either state.  r[15] already names that next instruction.
             switch_high_regs(5'h12); irq_lr_bank <= r[15] + 4;
-            r[14] <= r[15] + 4;
+            r_store[14] <= r[15] + 4;
             if (!first_irq_entry_seen) begin
                 first_irq_entry_seen <= 1'b1;
                 debug_first_irq_entry_lr <= r[15] + 4;
             end
-            r[15] <= 32'h00000018;
+            r_store[15] <= 32'h00000018;
             cpsr[4:0] <= 5'h12;
             cpsr[5] <= 1'b0;
             cpsr[7] <= 1'b1;
@@ -1601,7 +1621,7 @@ module arm7tdmi_core #(
         end else if (bus_ready && block_cycle) begin
             if (block_load)
                 if (block_reg_index == 4'hF)begin
-                    if(!block_restore_psr)r[15] <= block_thumb ? {bus_rdata[31:1],1'b0} : {bus_rdata[31:2],2'b0};
+                    if(!block_restore_psr)r_store[15] <= block_thumb ? {bus_rdata[31:1],1'b0} : {bus_rdata[31:2],2'b0};
                 end else if(block_user_transfer)write_user_register(block_reg_index,bus_rdata);
                 else write_main(block_reg_index,bus_rdata);
             if (block_remaining == (16'b1 << block_reg_index)) begin
@@ -1617,7 +1637,7 @@ module arm7tdmi_core #(
                     end
                 end else begin
                     if (block_writeback)write_aux(block_base_reg,block_final_base);
-                    if (!(block_load && block_reg_index == 4'hF))r[15] <= r[15] + (block_thumb ? 2 : 4);
+                    if (!(block_load && block_reg_index == 4'hF))r_store[15] <= r[15] + (block_thumb ? 2 : 4);
                     if (block_load && block_reg_index == 4'hF)thumb <= block_thumb;
                 end
             end else begin
@@ -1646,9 +1666,9 @@ module arm7tdmi_core #(
                     write_main(load_rd,load_word_data);
             end
             if (data_load && load_rd == 4'hF)
-                r[15] <= {load_word_data[31:2], 2'b00};
+                r_store[15] <= {load_word_data[31:2], 2'b00};
             else
-                r[15] <= r[15] + (data_thumb ? 2 : 4);
+                r_store[15] <= r[15] + (data_thumb ? 2 : 4);
                 if (data_writeback)
                     write_aux(data_base_reg,TIMED_EXECUTION ? transfer_writeback : alu_result);
             data_cycle <= 1'b0;
@@ -1752,7 +1772,7 @@ module arm7tdmi_core #(
                             thumb_instr[15:12] == 4'b1001) ?
                            {1'b0, thumb_instr[10:8]} : thumb_instr[2:0];
             end else begin
-                r[15] <= r[15] + 2;
+                r_store[15] <= r[15] + 2;
             end
             if (thumb_instr[15:13] == 3'b000 && thumb_instr[12:11] != 2'b11) begin
                 // Thumb format 1: LSL/LSR/ASR Rd,Rs,#imm5.
@@ -1862,28 +1882,28 @@ module arm7tdmi_core #(
                 if (thumb_rd_idx == 4'hF) begin
                     // MOV PC,Rm is a Thumb-state branch, not BX.  An even
                     // target must not clear CPSR.T (the BIOS uses this).
-                    r[15] <= {thumb_high_rs_value[31:1], 1'b0};
+                    r_store[15] <= {thumb_high_rs_value[31:1], 1'b0};
                 end else
-                    r[15] <= r[15] + 2;
+                    r_store[15] <= r[15] + 2;
             end else if (thumb_instr[15:10] == 6'b010001 && thumb_instr[9:8] == 2'b01) begin
                 cpsr[31] <= ((thumb_high_rd_value - thumb_high_rs_value) & 32'h80000000) != 0;
                 cpsr[30] <= (thumb_high_rd_value == thumb_high_rs_value);
                 cpsr[29] <= thumb_high_rd_value >= thumb_high_rs_value;
                 cpsr[28] <= (thumb_high_rd_value[31] != thumb_high_rs_value[31]) &&
                             ((((thumb_high_rd_value - thumb_high_rs_value) & 32'h80000000) != 0) != thumb_high_rd_value[31]);
-                r[15] <= r[15] + 2;
+                r_store[15] <= r[15] + 2;
             end else if (thumb_instr[15:10] == 6'b010001 && thumb_instr[9:8] == 2'b00) begin
                 if (thumb_rd_idx == 4'hF) begin
-                    r[15] <= (thumb_high_rd_value + thumb_high_rs_value) & 32'hfffffffe;
+                    r_store[15] <= (thumb_high_rd_value + thumb_high_rs_value) & 32'hfffffffe;
                     // Like MOV PC,Rm, ADD PC,Rm does not exchange state.
                 end else begin
                     write_main(thumb_rd_idx,thumb_high_rd_value + thumb_high_rs_value);
-                    r[15] <= r[15] + 2;
+                    r_store[15] <= r[15] + 2;
                 end
             end else if (thumb_instr[15:10] == 6'b010001 && thumb_instr[9:8] == 2'b11) begin
                 thumb <= thumb_high_rs_value[0];
                 cpsr[5] <= thumb_high_rs_value[0];
-                r[15] <= {thumb_high_rs_value[31:1], 1'b0};
+                r_store[15] <= {thumb_high_rs_value[31:1], 1'b0};
             end else if (thumb_instr[15:11] == 5'b00110) begin
                 // ADDS Rd,#imm8
                 write_main(thumb_instr[10:8],`GBK_RF_THUMB_IMM + {24'b0, thumb_instr[7:0]});
@@ -1918,37 +1938,37 @@ module arm7tdmi_core #(
                     {22'b0, thumb_instr[7:0], 2'b00});
             end else if (thumb_instr[15:7] == 9'b101100000) begin
                 // ADD SP,#imm7*4.
-                r[13] <= r[13] + {23'b0, thumb_instr[6:0], 2'b00};
+                r_store[13] <= r[13] + {23'b0, thumb_instr[6:0], 2'b00};
             end else if (thumb_instr[15:7] == 9'b101100001) begin
                 // SUB SP,#imm7*4.
-                r[13] <= r[13] - {23'b0, thumb_instr[6:0], 2'b00};
+                r_store[13] <= r[13] - {23'b0, thumb_instr[6:0], 2'b00};
             end else if (thumb_instr[15:8] == 8'hDF) begin
                 // Thumb SWI enters the ARM SVC vector at 00000008.
                 svc_spsr <= cpsr;
                 save_bank(r[13],r[14]);
                 restore_bank(5'h13,r[13],r[14],1'b0);
                 switch_high_regs(5'h13); svc_lr_bank <= r[15] + 2;
-                r[14] <= r[15] + 2;
-                r[15] <= 32'h00000008;
+                r_store[14] <= r[15] + 2;
+                r_store[15] <= 32'h00000008;
                 cpsr[4:0] <= 5'h13;
                 cpsr[5] <= 1'b0;
                 cpsr[7] <= 1'b1;
                 thumb <= 1'b0;
             end else if (thumb_instr[15:11] == 5'b11100) begin
                 // Unconditional B with signed 11-bit halfword offset.
-                r[15] <= r[15] + 4 + {{20{thumb_instr[10]}}, thumb_instr[10:0], 1'b0};
+                r_store[15] <= r[15] + 4 + {{20{thumb_instr[10]}}, thumb_instr[10:0], 1'b0};
             end else if (thumb_instr[15:11] == 5'b11110) begin
                 // BL's first half writes the architectural LR. IRQ entry
                 // banks it, so a callback's BL cannot destroy this target.
-                r[14] <= r[15] + 4 + {{9{thumb_instr[10]}}, thumb_instr[10:0], 12'b0};
-                r[15] <= r[15] + 2;
+                r_store[14] <= r[15] + 4 + {{9{thumb_instr[10]}}, thumb_instr[10:0], 12'b0};
+                r_store[15] <= r[15] + 2;
             end else if (thumb_instr[15:11] == 5'b11111) begin
                 // Second half completes the target and writes the return LR.
-                r[14] <= (r[15] + 2) | 32'b1;
-                r[15] <= r[14] + {thumb_instr[10:0], 1'b0};
+                r_store[14] <= (r[15] + 2) | 32'b1;
+                r_store[15] <= r[14] + {thumb_instr[10:0], 1'b0};
             end else if (thumb_instr[15:12] == 4'b1101 && thumb_instr[11:8] != 4'hF) begin
                 if (condition_pass(thumb_instr[11:8], cpsr))
-                    r[15] <= r[15] + 4 + {{23{thumb_instr[7]}}, thumb_instr[7:0], 1'b0};
+                    r_store[15] <= r[15] + 4 + {{23{thumb_instr[7]}}, thumb_instr[7:0], 1'b0};
             end
         end else if (exec_pending && !thumb) begin
             exec_pending <= 1'b0;
@@ -1965,8 +1985,8 @@ module arm7tdmi_core #(
                     save_bank(r[13],r[14]);
                     restore_bank(5'h13,r[13],r[14],1'b0);
                     switch_high_regs(5'h13); svc_lr_bank <= r[15] + 4;
-                    r[14] <= r[15] + 4;
-                    r[15] <= 32'h00000008;
+                    r_store[14] <= r[15] + 4;
+                    r_store[15] <= 32'h00000008;
                     cpsr[4:0] <= 5'h13;
                     cpsr[5] <= 1'b0;
                     cpsr[7] <= 1'b1;
@@ -1975,7 +1995,7 @@ module arm7tdmi_core #(
                     instr[19:16] == 4'hF && instr[11:0] == 12'b0) begin
                     // Bit 22 selects the saved status for the current exception.
                     write_main(rd,instr[22] ? current_spsr : cpsr);
-                    r[15] <= r[15] + 4;
+                    r_store[15] <= r[15] + 4;
                 end else if (instr[27:23] == 5'b00010 && instr[21:20] == 2'b10 &&
                              instr[15:12] == 4'hF && instr[11:4] == 8'b0) begin
                     // MSR CPSR_<fieldmask>,Rm.  The field mask is in
@@ -2002,7 +2022,7 @@ module arm7tdmi_core #(
                         thumb <= `GBK_RF_RAW_RM[5];
                     end
                     end
-                    r[15] <= r[15] + 4;
+                    r_store[15] <= r[15] + 4;
                 end else if (instr[27:25] == 3'b001 &&
                              {instr[24:23],instr[21:20]} == 4'b1010 &&
                              instr[15:12] == 4'hF) begin
@@ -2029,11 +2049,11 @@ module arm7tdmi_core #(
                         thumb <= msr_immediate[5];
                     end
                     end
-                    r[15] <= r[15] + 4;
+                    r_store[15] <= r[15] + 4;
                 end else if (instr[27:4] == 24'h12FFF1) begin
                     thumb <= `GBK_RF_RAW_RM[0];
                     cpsr[5] <= `GBK_RF_RAW_RM[0];
-                    r[15] <= {`GBK_RF_RAW_RM[31:1], 1'b0};
+                    r_store[15] <= {`GBK_RF_RAW_RM[31:1], 1'b0};
                 end else if ((instr & 32'h0fb00ff0)==32'h01000090) begin
                     swap_active<=1;swap_write_phase<=0;data_cycle<=1;data_load<=1;
                     data_byte<=instr[22];data_half<=0;data_signed<=0;
@@ -2071,7 +2091,7 @@ module arm7tdmi_core #(
                         cpsr[30] <= (long_multiply_result == 0);
 `endif
                     end
-                    r[15] <= r[15] + 4;
+                    r_store[15] <= r[15] + 4;
                 end else if (instr[27:22] == 6'b000000 && instr[7:4] == 4'b1001) begin
                     // MUL/MLA use Rd in bits 19:16 and Rn in bits 15:12.
                     write_main(instr[19:16],multiply_result);
@@ -2079,7 +2099,7 @@ module arm7tdmi_core #(
                         cpsr[31] <= multiply_result[31];
                         cpsr[30] <= (multiply_result == 0);
                     end
-                    r[15] <= r[15] + 4;
+                    r_store[15] <= r[15] + 4;
                 end else if (instr[27:25] == 3'b000 &&
                              (instr[7:4] == 4'b1011 || instr[7:4] == 4'b1101 ||
                               instr[7:4] == 4'b1111)) begin
@@ -2095,11 +2115,11 @@ module arm7tdmi_core #(
                     data_writeback <= !instr[24] || instr[21];
                     data_base_reg <= instr[19:16];
                 end else if (instr[27:26] == 2'b00) begin
-                    r[15] <= r[15] + 4;
+                    r_store[15] <= r[15] + 4;
                     if (instr[24:21] < 8 || instr[24:21] > 11) begin
                         // A data-processing write to PC branches in ARM state.
                         // Privileged writes with S set use return_exception above.
-                        if (rd == 15) r[15] <= {alu_result[31:2],2'b00};
+                        if (rd == 15) r_store[15] <= {alu_result[31:2],2'b00};
                         else write_main(rd,alu_result);
                     end
                     if (instr[20] || instr[24:21] == 4'b1010 ||
@@ -2127,14 +2147,14 @@ module arm7tdmi_core #(
                     data_writeback <= !instr[24] || instr[21];
                     data_base_reg <= instr[19:16];
                 end else if (instr[27:25] == 3'b101) begin
-                    if (instr[24]) r[14] <= r[15] + 4;
-                    r[15] <= r[15] + 8 + {{6{instr[23]}}, instr[23:0], 2'b00};
+                    if (instr[24]) r_store[14] <= r[15] + 4;
+                    r_store[15] <= r[15] + 8 + {{6{instr[23]}}, instr[23:0], 2'b00};
                 end else begin
-                    r[15] <= r[15] + 4;
+                    r_store[15] <= r[15] + 4;
                 end
             end
             if (!condition_pass(instr[31:28], cpsr))
-                r[15] <= r[15] + 4;
+                r_store[15] <= r[15] + 4;
         end
         end
 `ifdef GBK_CPU_OVERLAP
@@ -2164,14 +2184,14 @@ module arm7tdmi_core #(
         endcase
         if(bank_restore_enable)begin
             if(bank_restore_mode==cpsr[4:0])begin
-                r[13]<=bank_same_sp;if(bank_restore_lr)r[14]<=bank_same_lr;
+                r_store[13]<=bank_same_sp;if(bank_restore_lr)r_store[14]<=bank_same_lr;
             end else case(bank_restore_mode)
-                5'h11:begin r[13]<=fiq_sp_bank;if(bank_restore_lr)r[14]<=fiq_lr_bank;end
-                5'h12:begin r[13]<=irq_sp_bank;if(bank_restore_lr)r[14]<=irq_lr_bank;end
-                5'h13:begin r[13]<=svc_sp_bank;if(bank_restore_lr)r[14]<=svc_lr_bank;end
-                5'h17:begin r[13]<=abt_sp_bank;if(bank_restore_lr)r[14]<=abt_lr_bank;end
-                5'h1b:begin r[13]<=und_sp_bank;if(bank_restore_lr)r[14]<=und_lr_bank;end
-                default:begin r[13]<=user_sp_bank;if(bank_restore_lr)r[14]<=user_lr_bank;end
+                5'h11:begin r_store[13]<=fiq_sp_bank;if(bank_restore_lr)r_store[14]<=fiq_lr_bank;end
+                5'h12:begin r_store[13]<=irq_sp_bank;if(bank_restore_lr)r_store[14]<=irq_lr_bank;end
+                5'h13:begin r_store[13]<=svc_sp_bank;if(bank_restore_lr)r_store[14]<=svc_lr_bank;end
+                5'h17:begin r_store[13]<=abt_sp_bank;if(bank_restore_lr)r_store[14]<=abt_lr_bank;end
+                5'h1b:begin r_store[13]<=und_sp_bank;if(bank_restore_lr)r_store[14]<=und_lr_bank;end
+                default:begin r_store[13]<=user_sp_bank;if(bank_restore_lr)r_store[14]<=user_lr_bank;end
             endcase
         end
         // On exception entry the new link supersedes saving the outgoing
@@ -2186,7 +2206,7 @@ module arm7tdmi_core #(
 `ifdef GBK_SAVESTATE
             if(high_switch_enable && ((cpsr[4:0]==5'h11)!=high_switch_fiq))begin
                 inactive_high_bank[bank_index]<=r[8+bank_index];
-                r[8+bank_index]<=inactive_high_bank[bank_index];
+                r_store[8+bank_index]<=inactive_high_bank[bank_index];
             end
             if(high_shadow_enable && high_shadow_index==bank_index)begin
                 // Exception-return writeback belongs to the outgoing bank.
@@ -2201,9 +2221,9 @@ module arm7tdmi_core #(
 `else
             if(high_switch_enable)begin
                 if(cpsr[4:0]==5'h11 && !high_switch_fiq)begin
-                    fiq_high_bank[bank_index]<=r[8+bank_index];r[8+bank_index]<=user_high_bank[bank_index];
+                    fiq_high_bank[bank_index]<=r[8+bank_index];r_store[8+bank_index]<=user_high_bank[bank_index];
                 end else if(cpsr[4:0]!=5'h11 && high_switch_fiq)begin
-                    user_high_bank[bank_index]<=r[8+bank_index];r[8+bank_index]<=fiq_high_bank[bank_index];
+                    user_high_bank[bank_index]<=r[8+bank_index];r_store[8+bank_index]<=fiq_high_bank[bank_index];
                 end
             end
             if(high_shadow_enable && high_shadow_index==bank_index)begin
@@ -2212,10 +2232,10 @@ module arm7tdmi_core #(
             end
 `endif
         end
-        for(integer write_index=0;write_index<15;write_index=write_index+1)begin
-            if(main_write_enable && main_write_index==write_index)r[write_index]<=main_write_data;
-            if(aux_write_enable && aux_write_index==write_index)r[write_index]<=aux_write_data;
-        end
+        // Ordinary writes retire through the write-back registers.
+        wb_main_enable<=main_write_enable && !reset;wb_aux_enable<=aux_write_enable && !reset;
+        wb_main_index<=main_write_index;wb_aux_index<=aux_write_index;
+        wb_main_data<=main_write_data;wb_aux_data<=aux_write_data;
     end
 endmodule
 
