@@ -119,3 +119,33 @@ audit scripts with CPU-clock bounds.
 
 Each step is functionally neutral at 39.936 MHz and is verified there before
 the clock changes.
+
+## Revision after step 3 (December 3)
+
+Registered write-back over the flip-flop register file (step 3) was
+reverted: forwarding muxes at the head of every read lengthened the
+execute chain (66.56 MHz census -9.24 ns vs -8.15 ns) and the design no
+longer fitted at 39.936 MHz (18,320 ALMs). Incremental pipelining of the
+current core does not work on this nearly full device.
+
+Proven for the redesign: an instruction is never pending
+(`exec_pending`) during a data, block or swap cycle, in the 45 legacy
+oracles and in timed mode (IWRAM loop with overlap, DMA benches,
+real-machine Memories run). The execute branch can be selected from
+registered state, without `bus_ready` in the same clock.
+
+### CPU core rewrite, milestone 1: physical register file
+
+- All 31 ARM general registers (R0-R7, R8-R12 user/FIQ, R13/R14 for User,
+  FIQ, IRQ, SVC, ABT, UND) in LUT-RAM, addressed by (mode, register).
+  Mode switches change the mapping only: no bank save/restore/swap logic.
+- Read ports follow the existing production ports, whose indices are
+  already registered at fetch (`fetched_read_indices`): Rn, Rs, Rd, the
+  fetch-time Rm, plus SP and LR. One LUT-RAM copy per port; PC stays a
+  register.
+- Write ports: main and aux (written to every copy). Exception link and
+  SP/LR writes become main/aux writes at the mapped address.
+- Memories image unchanged: state capture/restore reads and writes the
+  same register words through the mapping.
+- Verification: 45 oracles, IWRAM loop clocks, DMA benches, byte-identical
+  Memories capture, and a 39.936 MHz fit check before any census.
