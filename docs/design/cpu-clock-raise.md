@@ -149,3 +149,32 @@ registered state, without `bus_ready` in the same clock.
   same register words through the mapping.
 - Verification: 45 oracles, IWRAM loop clocks, DMA benches, byte-identical
   Memories capture, and a 39.936 MHz fit check before any census.
+
+### Milestone 1 detail: register file module and integration
+
+Physical index (5 bits): 0-7 R0-R7; 8-12 R8-R12 user/system; 13-17
+R8-R12 FIQ; 18/19 R13/R14 user/system; 20/21 FIQ; 22/23 IRQ; 24/25 SVC;
+26/27 ABT; 28/29 UND. `phys(mode, reg)`; an invalid mode maps as user,
+matching today's default bank branch. PC stays a flip-flop register.
+
+Module `gba_cpu_regfile`: N combinational read ports, two write ports
+(main, aux; aux wins on the same index, as today). Live-value table:
+bank A (main) and bank B (aux) LUT-RAMs, one copy per read port each,
+and a 30-bit table of which bank last wrote each index. Reads select by
+the table.
+
+Banking operations become ordinary physical writes, addressed with the
+mode in force during the instruction's clock:
+- save_bank(sp, lr): writes only when the value differs from the slot
+  (exception return with SP writeback); otherwise no-op.
+- restore_bank / switch_high_regs: no-ops (the mapping follows CPSR).
+- Exception entry link (IRQ, SWI, UND): write phys(new mode, 14).
+- write_high_shadow(bank, i, v): write phys(bank, 8+i).
+- write_user_register / block_user_value: user-mode mapping.
+
+Memories: words 0-15 are the current-mode view; 18-33 banked SP/LR and
+35-44 the inactive high bank are read and written at their physical
+slots. Restoring the current mode's slots from words 13/14 takes
+precedence, so old images load unchanged; a new capture differs from
+0.4.0 only in the current mode's stale bank words (and the image
+checksum). Serial rings for banked SP/LR shift by read-modify-write.
