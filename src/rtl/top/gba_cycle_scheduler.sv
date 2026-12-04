@@ -38,6 +38,18 @@ module gba_cycle_scheduler #(
     output wire gba_tick,cpu_allow,dma_allow,
     output wire [287:0] profile
 );
+    // Charge accounting runs one clock behind the CPU: its timing inputs
+    // are registered and the charge is computed from them, so the CPU's
+    // request logic does not feed the bus-cycle, prefetch and charge logic
+    // in the same clock. Until its exact charge is pending, an access (or an
+    // instruction's internal cycles) counts as one cycle toward the
+    // lookahead bound: exact for single-cycle memory, and slower memory
+    // answers only after the exact charge has arrived.
+    reg cpu_access_q,cpu_write_q,cpu_code_q,cpu_thumb_q,cpu_exec_q,cpu_irq_q,cpu_refill_q;
+    reg [31:0] cpu_addr_q;
+    reg [1:0] cpu_size_q;
+    reg [3:0] cpu_internal_cycles_q;
+    wire cpu_inflight=cpu_access_q || (cpu_exec_q && cpu_internal_cycles_q!=0);
     // One spare bit lets the phase run past the threshold while a tick is
     // postponed; it catches up on the following clocks.
     localparam PHASE_BITS=$clog2(TICK_DENOMINATOR)+1;
@@ -76,23 +88,26 @@ module gba_cycle_scheduler #(
     wire tick_postponed=tick_due && tick_hold===1'b1;
     reg [5:0] pending_cpu_charge,pending_dma_charge;
     wire [12:0] accounted_debt={1'b0,debt}+pending_cpu_charge+pending_dma_charge;
+    // The in-flight estimate bounds lookahead only; the exact charge enters
+    // the debt when it arrives.
+    wire [12:0] lookahead_debt=accounted_debt+(cpu_inflight ? 13'd1 : 13'd0);
     // Include the accounting pipeline in the budget so retiming never
     // grants extra execution credit or drops a completed transfer's cost.
 `ifdef GBK_SAVESTATE
-    assign cpu_allow=!state_frozen && accounted_debt<LOOKAHEAD;
-    assign dma_allow=!state_frozen && accounted_debt<LOOKAHEAD;
+    assign cpu_allow=!state_frozen && lookahead_debt<LOOKAHEAD;
+    assign dma_allow=!state_frozen && lookahead_debt<LOOKAHEAD;
 `else
-    assign cpu_allow=accounted_debt<LOOKAHEAD;
-    assign dma_allow=accounted_debt<LOOKAHEAD;
+    assign cpu_allow=lookahead_debt<LOOKAHEAD;
+    assign dma_allow=lookahead_debt<LOOKAHEAD;
 `endif
-    wire cpu_access=cpu_req && cpu_ready;
-    wire [1:0] access_size=cpu_code ? (cpu_thumb ? 2'd1 : 2'd2) : cpu_size;
+    wire cpu_access=cpu_access_q;
+    wire [1:0] access_size=cpu_code_q ? (cpu_thumb_q ? 2'd1 : 2'd2) : cpu_size_q;
     reg cpu_history_valid,dma_read_valid,dma_write_valid,dma_previous;
     reg [31:0] cpu_next,dma_read_next,dma_write_next;
     reg cpu_previous_write;
     reg refill_pending;
-    wire cpu_sequential=cpu_history_valid && cpu_addr==cpu_next &&
-        cpu_addr[16:0]!=0 && cpu_write==cpu_previous_write;
+    wire cpu_sequential=cpu_history_valid && cpu_addr_q==cpu_next &&
+        cpu_addr_q[16:0]!=0 && cpu_write_q==cpu_previous_write;
     wire dma_sequential=dma_addr[16:0]!=0 &&
         (dma_write ? dma_write_valid && dma_addr==dma_write_next : dma_read_valid && dma_addr==dma_read_next);
 
@@ -125,17 +140,17 @@ module gba_cycle_scheduler #(
     // A pipeline refill costs two extra sequential instruction fetches at
     // the destination. Charge its actual memory width/waits, not two fixed
     // FPGA or internal clocks. The next target address is available here.
-    wire [5:0] refill_fetch_cycles=bus_cycles(cpu_addr,access_size,1'b1,waitcnt);
+    wire [5:0] refill_fetch_cycles=bus_cycles(cpu_addr_q,access_size,1'b1,waitcnt);
     // The CPU may fetch a taken branch's target in the branch's own clock.
-    wire refill_now=refill_pending || (cpu_exec && cpu_refill);
+    wire refill_now=refill_pending || (cpu_exec_q && cpu_refill_q);
 `ifdef GBK_GAMEPAK_PREFETCH
-    wire [5:0] ordinary_cpu_bus_charge=cpu_access ? bus_cycles(cpu_addr,access_size,cpu_sequential && !(cpu_code && refill_now),waitcnt)+
-        (cpu_code && refill_now ? refill_fetch_cycles*2 : 6'd0) : 6'd0;
+    wire [5:0] ordinary_cpu_bus_charge=cpu_access ? bus_cycles(cpu_addr_q,access_size,cpu_sequential && !(cpu_code_q && refill_now),waitcnt)+
+        (cpu_code_q && refill_now ? refill_fetch_cycles*2 : 6'd0) : 6'd0;
     wire [45:0] prefetch_state;
     wire [5:0] cpu_bus_charge;
-    wire prefetch_flush=refill_pending || (cpu_exec && cpu_refill) || cpu_irq || dma_active;
-    wire [5:0] prefetch_opportunity=(cpu_access && !cpu_code && cpu_addr[27:24]<8 ? ordinary_cpu_bus_charge : 6'd0)+
-        (cpu_exec && !cpu_refill ? {2'd0,cpu_internal_cycles} : 6'd0);
+    wire prefetch_flush=refill_pending || (cpu_exec_q && cpu_refill_q) || cpu_irq_q || dma_active;
+    wire [5:0] prefetch_opportunity=(cpu_access && !cpu_code_q && cpu_addr_q[27:24]<8 ? ordinary_cpu_bus_charge : 6'd0)+
+        (cpu_exec_q && !cpu_refill_q ? {2'd0,cpu_internal_cycles_q} : 6'd0);
     gba_gamepak_prefetch prefetch(.clk,.reset,
 `ifdef GBK_SAVESTATE
         .hold(state_frozen),.restore_low(state_write && state_valid && state_addr==2),
@@ -144,14 +159,14 @@ module gba_cycle_scheduler #(
         .hold(1'b0),.restore_low(1'b0),.restore_high(1'b0),.restore_data(32'd0),
 `endif
         .state_bits(prefetch_state),.waitcnt,.flush(prefetch_flush),
-        .code_access(cpu_access && cpu_code),.data_access(cpu_access && !cpu_code),.address(cpu_addr),
+        .code_access(cpu_access && cpu_code_q),.data_access(cpu_access && !cpu_code_q),.address(cpu_addr_q),
         .word_access(access_size==2),.ordinary_charge(ordinary_cpu_bus_charge),
         .opportunity(prefetch_opportunity),.charge(cpu_bus_charge));
 `else
-    wire [5:0] cpu_bus_charge=cpu_access ? bus_cycles(cpu_addr,access_size,cpu_sequential && !(cpu_code && refill_now),waitcnt)+
-        (cpu_code && refill_now ? refill_fetch_cycles*2 : 6'd0) : 6'd0;
+    wire [5:0] cpu_bus_charge=cpu_access ? bus_cycles(cpu_addr_q,access_size,cpu_sequential && !(cpu_code_q && refill_now),waitcnt)+
+        (cpu_code_q && refill_now ? refill_fetch_cycles*2 : 6'd0) : 6'd0;
 `endif
-    wire [5:0] cpu_charge=cpu_bus_charge+(cpu_exec ? {2'd0,cpu_internal_cycles}-(cpu_refill ? 6'd2 : 6'd0) : 6'd0);
+    wire [5:0] cpu_charge=cpu_bus_charge+(cpu_exec_q ? {2'd0,cpu_internal_cycles_q}-(cpu_refill_q ? 6'd2 : 6'd0) : 6'd0);
     wire [5:0] dma_charge=(dma_access ? bus_cycles(dma_addr,dma_size,dma_sequential,waitcnt) : 6'd0)+
         (dma_active && !dma_previous ? 6'd2 : 6'd0);
     wire [12:0] next_debt=accounted_debt-(gba_tick && accounted_debt!=0 ? 13'd1 : 13'd0);
@@ -209,7 +224,7 @@ module gba_cycle_scheduler #(
             missing_video<=0;missing_io<=0;missing_dma<=0;missing_other<=0;
         end else if(missing_tick) begin
             if(dma_active) missing_dma<=missing_dma+1'b1;
-            else case(cpu_addr[31:24])
+            else case(cpu_addr_q[31:24])
                 8'h00:missing_bios<=missing_bios+1'b1;
                 8'h02:missing_ewram<=missing_ewram+1'b1;
                 8'h03:missing_iwram<=missing_iwram+1'b1;
@@ -249,6 +264,25 @@ module gba_cycle_scheduler #(
         tick_due_next<=!reset && phase_next>=tick_threshold;
 `else
         tick_due_next<=!reset && phase_next>=TICK_DENOMINATOR-TICK_NUMERATOR;
+`endif
+    always @(posedge clk) begin
+`ifdef GBK_SAVESTATE
+        if(reset || state_frozen) begin
+`else
+        if(reset) begin
+`endif
+            cpu_access_q<=0;cpu_exec_q<=0;cpu_irq_q<=0;cpu_refill_q<=0;
+        end else begin
+            cpu_access_q<=cpu_req && cpu_ready;cpu_exec_q<=cpu_exec;cpu_irq_q<=cpu_irq;cpu_refill_q<=cpu_refill;
+        end
+        cpu_write_q<=cpu_write;cpu_code_q<=cpu_code;cpu_thumb_q<=cpu_thumb;
+        cpu_addr_q<=cpu_addr;cpu_size_q<=cpu_size;cpu_internal_cycles_q<=cpu_internal_cycles;
+    end
+`ifdef GBK_SIM
+`ifdef GBK_SAVESTATE
+    always @(posedge clk) if(!reset && state_frozen && cpu_inflight)
+        $fatal(1,"scheduler frozen with a CPU charge in flight");
+`endif
 `endif
     always @(posedge clk) begin
         if(reset) begin
@@ -295,11 +329,11 @@ module gba_cycle_scheduler #(
             debt<=next_debt>4095 ? 12'hfff : next_debt[11:0];
             if(next_debt>maximum_debt) maximum_debt<=next_debt>4095 ? 12'hfff : next_debt[11:0];
             dma_previous<=dma_active;
-            if(cpu_access && cpu_code) refill_pending<=0;
-            if((cpu_exec && cpu_refill && !(cpu_access && cpu_code)) || cpu_irq) refill_pending<=1;
+            if(cpu_access && cpu_code_q) refill_pending<=0;
+            if((cpu_exec_q && cpu_refill_q && !(cpu_access && cpu_code_q)) || cpu_irq_q) refill_pending<=1;
             if(cpu_access) begin
-                cpu_history_valid<=1;cpu_next<=cpu_addr+(access_size==2 ? 4 : access_size==1 ? 2 : 1);
-                cpu_previous_write<=cpu_write;
+                cpu_history_valid<=1;cpu_next<=cpu_addr_q+(access_size==2 ? 4 : access_size==1 ? 2 : 1);
+                cpu_previous_write<=cpu_write_q;
             end
             if(dma_active) cpu_history_valid<=0;
             if(!dma_active) begin dma_read_valid<=0;dma_write_valid<=0;end
@@ -310,7 +344,7 @@ module gba_cycle_scheduler #(
             if(gba_tick) native_cycles<=native_cycles+1'b1;
             if(pending_cpu_charge!=0) cpu_cycles<=cpu_cycles+pending_cpu_charge;
             if(pending_dma_charge!=0) dma_cycles<=dma_cycles+pending_dma_charge;
-            if(cpu_exec) instructions<=instructions+1'b1;
+            if(cpu_exec_q) instructions<=instructions+1'b1;
             if(cpu_req && !cpu_ready && !dma_active) cpu_wait_clocks<=cpu_wait_clocks+1'b1;
             if(!cpu_allow && !dma_active) throttle_clocks<=throttle_clocks+1'b1;
             if(dma_active && !dma_access && dma_allow) dma_wait_clocks<=dma_wait_clocks+1'b1;

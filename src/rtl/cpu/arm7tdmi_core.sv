@@ -867,7 +867,11 @@ module arm7tdmi_core #(
 `endif
     // A fetch waiting for memory keeps its own address: with fetch-ahead the
     // executing instruction (and r[15]) can move on while it waits.
-    wire [31:0] fetch_pc=instr_fetch_pending ? pending_fetch_pc : overlap_issue ? overlap_pc : r[15];
+    // Selected by registers only, not by the overlap decision: when no
+    // fetch is issued the address is unused. With an instruction in flight
+    // (or a load completing) a fetch can only be a fetch-ahead.
+    wire [31:0] fetch_pc=instr_fetch_pending ? pending_fetch_pc :
+        TIMED_EXECUTION && (exec_pending || decode_pending || load_finish) ? overlap_pc : r[15];
 `ifdef GBK_CPU_OVERLAP
     assign research_fetch_pc=fetch_pc;
     wire [31:0] overlap_address_pc=fetch_pc;
