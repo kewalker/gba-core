@@ -88,17 +88,21 @@ module gba_cycle_scheduler #(
     wire tick_postponed=tick_due && tick_hold===1'b1;
     reg [5:0] pending_cpu_charge,pending_dma_charge;
     wire [12:0] accounted_debt={1'b0,debt}+pending_cpu_charge+pending_dma_charge;
-    // The in-flight estimate bounds lookahead only; the exact charge enters
-    // the debt when it arrives.
-    wire [12:0] lookahead_debt=accounted_debt+(cpu_inflight ? 13'd1 : 13'd0);
+    // Execution credit is decided one clock early from the next clock's
+    // accounted debt, so cpu_allow/dma_allow leave registers. The current
+    // clock's own access or internal cycles count as one cycle (exact when
+    // there is one, one cycle conservative otherwise); its exact charge
+    // enters the pending charge a clock later. Never more credit than the
+    // combinational bound.
+    reg allow_q;
     // Include the accounting pipeline in the budget so retiming never
     // grants extra execution credit or drops a completed transfer's cost.
 `ifdef GBK_SAVESTATE
-    assign cpu_allow=!state_frozen && lookahead_debt<LOOKAHEAD;
-    assign dma_allow=!state_frozen && lookahead_debt<LOOKAHEAD;
+    assign cpu_allow=!state_frozen && allow_q;
+    assign dma_allow=!state_frozen && allow_q;
 `else
-    assign cpu_allow=lookahead_debt<LOOKAHEAD;
-    assign dma_allow=lookahead_debt<LOOKAHEAD;
+    assign cpu_allow=allow_q;
+    assign dma_allow=allow_q;
 `endif
     wire cpu_access=cpu_access_q;
     wire [1:0] access_size=cpu_code_q ? (cpu_thumb_q ? 2'd1 : 2'd2) : cpu_size_q;
@@ -170,6 +174,8 @@ module gba_cycle_scheduler #(
     wire [5:0] dma_charge=(dma_access ? bus_cycles(dma_addr,dma_size,dma_sequential,waitcnt) : 6'd0)+
         (dma_active && !dma_previous ? 6'd2 : 6'd0);
     wire [12:0] next_debt=accounted_debt-(gba_tick && accounted_debt!=0 ? 13'd1 : 13'd0);
+    wire [13:0] next_lookahead=(next_debt>4095 ? 14'd4095 : {1'b0,next_debt})+cpu_charge+dma_charge+14'd1;
+    always @(posedge clk) allow_q<=reset || next_lookahead<LOOKAHEAD;
     reg [31:0] native_cycles,cpu_cycles,dma_cycles,missing_cycles,instructions;
     reg [31:0] cpu_wait_clocks,throttle_clocks,dma_wait_clocks;
     reg [31:0] missing_bios,missing_ewram,missing_iwram,missing_cart;
