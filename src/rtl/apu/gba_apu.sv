@@ -232,7 +232,11 @@ module gba_apu #(parameter bit CYCLE_ENABLE=0) (
     logic signed [10:0] pcm_a,pcm_b;
     logic signed [10:0] mix_l,mix_r;
     logic signed [9:0] psg_l,psg_r;
-    logic signed [6:0] psg_sum_l,psg_sum_r;
+    logic signed [6:0] psg_sum_l,psg_sum_r,psg_sum_l_now,psg_sum_r_now;
+    // The four-channel PSG sum is registered (one clock of audio latency):
+    // wave RAM -> channel samples -> sum -> volume multiply -> mix does not
+    // fit one clock at the raised execution clock.
+    always @(posedge clk) begin psg_sum_l<=psg_sum_l_now;psg_sum_r<=psg_sum_r_now; end
     // Use the available hard multipliers instead of scarce general logic.
     (* multstyle="dsp" *) wire signed [11:0] psg_gain_l=
         psg_sum_l*$signed({1'b0,soundcnt_l[6:4]}+5'd1);
@@ -245,10 +249,10 @@ module gba_apu #(parameter bit CYCLE_ENABLE=0) (
         else pcm16={value[9:0],6'b0};
     endfunction
     always_comb begin
-        psg_sum_l=0;psg_sum_r=0;
+        psg_sum_l_now=0;psg_sum_r_now=0;
         for(channel=0;channel<4;channel=channel+1) begin
-            if(soundcnt_l[12+channel]) psg_sum_l=psg_sum_l+$signed(psg_samples[channel*5+:5]);
-            if(soundcnt_l[8+channel]) psg_sum_r=psg_sum_r+$signed(psg_samples[channel*5+:5]);
+            if(soundcnt_l[12+channel]) psg_sum_l_now=psg_sum_l_now+$signed(psg_samples[channel*5+:5]);
+            if(soundcnt_l[8+channel]) psg_sum_r_now=psg_sum_r_now+$signed(psg_samples[channel*5+:5]);
         end
     end
     always_comb begin

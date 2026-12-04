@@ -118,11 +118,24 @@ module arm7tdmi_core #(
     // LDR rotates it by the byte offset; LDM and instruction fetch do not.
     // Emerald's BlendPalette deliberately loads words at palette+2.
     logic [31:0] load_word_data;
-    wire [31:0] load_bus_data=swap_active && swap_write_phase ? swap_result : bus_rdata;
+    // Loads complete one clock after the response (the ARM7 internal cycle
+    // of every load): the response and its byte offset are registered, and
+    // alignment, sign extension and the register write happen from them.
+    reg load_finish,load_swap_q;
+    reg beat_valid,beat_user,block_finish;
+    reg [31:0] beat_data;
+    reg [3:0] beat_index;
+    reg [31:0] load_q;
+    reg [1:0] load_lo_q;
+    // Captured on the response; register writes use only the registered
+    // copy, so no path runs from the bus response into a write.
+    wire [31:0] load_capture_data=swap_active && swap_write_phase ? swap_result : bus_rdata;
+    wire [31:0] load_bus_data=load_q;
+    wire [1:0] load_lo=load_lo_q;
     // The aligned halfword containing the address.
-    wire [15:0] load_half_word=bus_addr[1] ? load_bus_data[31:16] : load_bus_data[15:0];
+    wire [15:0] load_half_word=load_lo[1] ? load_bus_data[31:16] : load_bus_data[15:0];
     always_comb begin
-        case(bus_addr[1:0])
+        case(load_lo)
             2'd0: load_word_data=load_bus_data;
             2'd1: load_word_data={load_bus_data[7:0],load_bus_data[31:8]};
             2'd2: load_word_data={load_bus_data[15:0],load_bus_data[31:16]};
@@ -242,7 +255,7 @@ module arm7tdmi_core #(
         (msr_literal<<(6'd32-{1'b0,msr_rotate}));
     logic [15:0] thumb_instr;
     logic [5:0]  rotate_amount;
-    logic [7:0]  arm_register_shift;
+    logic [7:0]  arm_register_shift,arm_register_shift_now,shift_amount_q;
     logic [31:0] arm_shift_value;
     logic [3:0]  rd;
     logic        data_load;
@@ -308,6 +321,8 @@ module arm7tdmi_core #(
             rn_value=thumb_value ? {(t[15:10]==6'b010001 && t[6]),t[5:3]} : word_value[19:16];
             rm_value=thumb_value ? {(t[15:10]==6'b010001 && t[7]),t[2:0]} : word_value[3:0];
             if(thumb_value && (t[15:13]==3'b001 || t[15:12]==4'b1100))rm_value={1'b0,t[10:8]};
+            // SP-relative STR keeps its source in bits 10:8 (store data).
+            if(thumb_value && t[15:12]==4'b1001)rm_value={1'b0,t[10:8]};
             rs_value=thumb_value ? {1'b0,t[8:6]} : word_value[11:8];
             decode_read_indices={rn_value,rm_value,rs_value};
         end
@@ -405,6 +420,8 @@ module arm7tdmi_core #(
             rn_value=thumb_value ? {(t[15:10]==6'b010001 && t[6]),t[5:3]} : word_value[19:16];
             rm_value=thumb_value ? {(t[15:10]==6'b010001 && t[7]),t[2:0]} : word_value[3:0];
             if(thumb_value && (t[15:13]==3'b001 || t[15:12]==4'b1100))rm_value={1'b0,t[10:8]};
+            // SP-relative STR keeps its source in bits 10:8 (store data).
+            if(thumb_value && t[15:12]==4'b1001)rm_value={1'b0,t[10:8]};
             rs_value=thumb_value ? {1'b0,t[8:6]} : word_value[11:8];
             decode_read_indices={rn_value,rm_value,rs_value};
         end
@@ -437,24 +454,11 @@ module arm7tdmi_core #(
     task automatic write_high_shadow(input fiq_bank,input [2:0] index,input [31:0] value);
         write_aux_physical(fiq_bank ? 5'd13+5'(index) : 5'd8+5'(index),value);
     endtask
-`ifdef GBK_SAVESTATE
-    // Exception return and state capture share the existing SPSR read mux.
-    // CPSR is stable before the clock edge; no sequential temporary is used.
-    reg [4:0] spsr_read_mode;
-    always @*begin
-        spsr_read_mode=cpsr[4:0];
-        if(state_quiescent)case(state_addr)
-            22:spsr_read_mode=5'h13;25:spsr_read_mode=5'h12;
-            28:spsr_read_mode=5'h1b;31:spsr_read_mode=5'h11;34:spsr_read_mode=5'h17;
-            default:begin end
-        endcase
-    end
-    wire [31:0] current_spsr=spsr_read_mode==5'h12 ? irq_spsr : spsr_read_mode==5'h13 ? svc_spsr :
-        spsr_read_mode==5'h1b ? und_spsr : spsr_read_mode==5'h11 ? fiq_spsr : spsr_read_mode==5'h17 ? abt_spsr : cpsr;
-`else
+    // Execution reads the current mode's SPSR by CPSR mode only; Memories
+    // capture selects its SPSR words in state_rdata (a shared mux put the
+    // state machine ahead of exception return and its register writes).
     wire [31:0] current_spsr=cpsr[4:0]==5'h12 ? irq_spsr : cpsr[4:0]==5'h13 ? svc_spsr :
         cpsr[4:0]==5'h1b ? und_spsr : cpsr[4:0]==5'h11 ? fiq_spsr : cpsr[4:0]==5'h17 ? abt_spsr : cpsr;
-`endif
     wire [31:0] spsr_mask={{8{instr[19]}},{8{instr[18]}},{8{instr[17]}},{8{instr[16]}}};
     wire [31:0] updated_spsr=(current_spsr & ~spsr_mask) |
         ((instr[25] ? msr_immediate : `GBK_RF_RAW_RM) & spsr_mask);
@@ -520,6 +524,15 @@ module arm7tdmi_core #(
     logic [31:0] multiply_a,multiply_b;
     logic signed [32:0] multiply_a_extended,multiply_b_extended;
     logic signed [65:0] multiply_product;
+    // Multiplies take two physical clocks: the first registers the DSP
+    // product, the second accumulates, sets flags and writes back from it.
+    // The instruction stays pending (one scheduler charge, timing_exec in the
+    // first clock only), so fetch and IRQ entry wait for the second clock.
+    logic signed [65:0] multiply_product_q;
+    logic [31:0] thumb_product_q;
+    reg exec_second;
+    wire execute_two_clock;
+    reg [2:0] multiply_cycles_thumb_q,multiply_cycles_long_q,multiply_cycles_short_q;
     (* keep = "true" *) logic [32:0] multiply_low_sum;
     (* keep = "true" *) logic [31:0] multiply_high_sum0,multiply_high_sum1;
     logic [15:0] thumb_block_list;
@@ -538,7 +551,7 @@ module arm7tdmi_core #(
     wire state_hold=state_request===1'b1;
     // Stop only NEW fetches/IRQ entry. A fetch already pending must retain
     // valid until completion; data, block and both locked SWP phases drain.
-    wire state_drained=!reset && state_hold && !data_cycle &&
+    wire state_drained=!reset && state_hold && !data_cycle && !load_finish && !block_finish && !beat_valid &&
         !block_cycle && !exec_pending && !instr_fetch_pending && !swap_active;
     // Qualify read-port ownership once after drain, outside the execution
     // datapath. A combinational busy decode here lengthens every Rn read,
@@ -562,9 +575,11 @@ module arm7tdmi_core #(
 `endif
     assign timing_code=!data_cycle && !block_cycle;
     assign timing_thumb=thumb;
-    assign timing_exec=exec_pending && !halted;
+    // A two-clock instruction is charged in its second clock, where the
+    // multiply cycle count (operand dependent) is registered.
+    assign timing_exec=exec_pending && !halted && (!execute_two_clock || exec_second);
     assign timing_irq=!halted && irq_pending && !data_cycle && !block_cycle &&
-        !exec_pending && !instr_fetch_pending && fetch_enabled;
+        !exec_pending && !load_finish && !block_finish && !instr_fetch_pending && fetch_enabled;
 
 `ifdef GBK_SAVESTATE
     // CPU section v1: 45 little-endian words; see savestate implementation plan.
@@ -588,7 +603,8 @@ module arm7tdmi_core #(
 `else
                 state_rdata=rf_rd_value;
 `endif
-            6'd22,6'd25,6'd28,6'd31,6'd34:state_rdata=current_spsr;
+            6'd22:state_rdata=svc_spsr; 6'd25:state_rdata=irq_spsr; 6'd28:state_rdata=und_spsr;
+            6'd31:state_rdata=fiq_spsr; 6'd34:state_rdata=abt_spsr;
             // Inactive R8-R12 bank: user words in FIQ, FIQ words otherwise.
             6'd35,6'd36,6'd37,6'd38,6'd39:state_rdata=cpsr[4:0]==5'h11 ? rf_rd_value : 32'd0;
             6'd40,6'd41,6'd42,6'd43,6'd44:state_rdata=cpsr[4:0]!=5'h11 ? rf_rd_value : 32'd0;
@@ -638,7 +654,7 @@ module arm7tdmi_core #(
                     if(thumb_instr[15:12]==5 ? thumb_instr[11:9]>=3 :
                        thumb_instr[15:11]==5'b01001 || thumb_instr[11]) timing_internal_cycles=1;
                 end else if(thumb_instr[15:10]==6'b010000) begin
-                    if(thumb_instr[9:6]==13) timing_internal_cycles=multiply_cycles(`GBK_RF_THUMB_RS,1'b1);
+                    if(thumb_instr[9:6]==13) timing_internal_cycles=multiply_cycles_thumb_q;
                     else if(thumb_instr[9:6]==2 || thumb_instr[9:6]==3 ||
                             thumb_instr[9:6]==4 || thumb_instr[9:6]==7) timing_internal_cycles=1;
                 end else if(thumb_instr[15:10]==6'b010001) begin
@@ -656,9 +672,9 @@ module arm7tdmi_core #(
                 else if(instr[27:25]==3'b100)
                     begin timing_internal_cycles=instr[20] ? ((instr[15] || instr[15:0]==0) ? 3 : 1) : 0;timing_refill=instr[20] && (instr[15] || instr[15:0]==0);end
                 else if(instr[27:23]==5'b00001 && instr[7:4]==9)
-                    timing_internal_cycles=multiply_cycles(`GBK_RF_RAW_RS,instr[22])+1+instr[21];
+                    timing_internal_cycles=multiply_cycles_long_q+1+instr[21];
                 else if(instr[27:22]==0 && instr[7:4]==9)
-                    timing_internal_cycles=multiply_cycles(`GBK_RF_RAW_RS,1'b1)+instr[21];
+                    timing_internal_cycles=multiply_cycles_short_q+instr[21];
                 else if(instr[27:26]==1 || (instr[27:25]==0 &&
                         (instr[7:4]==11 || instr[7:4]==13 || instr[7:4]==15)))
                     begin timing_internal_cycles=instr[20] ? (instr[15:12]==15 ? 3 : 1) : 0;timing_refill=instr[20] && instr[15:12]==15;end
@@ -741,18 +757,6 @@ module arm7tdmi_core #(
     // waiting for memory. DMA can discard that memory-side read and require
     // a retry. Dropping valid would then leave both IRQ entry and the fetch
     // waiting forever, even after DMA releases the bus.
-`ifdef GBK_CPU_OVERLAP
-    wire [31:0] overlap_pc=r[15]+(thumb ? 32'd2 : 32'd4);
-    wire arm_overlap_safe=!arm_undefined && instr[27:26]==0 && rd!=15 &&
-        (instr[25] || !instr[4]) &&
-        ((instr[24:21]<8 || instr[24:21]>11) || instr[20]);
-    wire thumb_overlap_safe=!thumb_undefined &&
-        (thumb_instr[15:13]==0 || thumb_instr[15:13]==1 ||
-         (thumb_instr[15:10]==6'b010000 && thumb_instr[9:6]!=2 &&
-          thumb_instr[9:6]!=3 && thumb_instr[9:6]!=4 &&
-          thumb_instr[9:6]!=7 && thumb_instr[9:6]!=13) ||
-         (thumb_instr[15:10]==6'b010001 && thumb_instr[9:8]!=3 &&
-          thumb_rd_idx!=15 && thumb_rs_idx!=15));
     // The instruction-dependent overlap condition, decoded from the fetched
     // word on the fetch edge (as the register indices are) so the overlap
     // fetch request does not wait on decode of instr_reg. Same terms as
@@ -777,9 +781,30 @@ module arm7tdmi_core #(
         end
     endfunction
     reg fetched_overlap_safe;
+`ifdef GBK_CPU_OVERLAP
+    // Address of the next sequential instruction, registered when the
+    // current one is fetched (normal fetch: its address plus size; overlap
+    // fetch: the previous value plus size), so the overlap request does not
+    // start with an adder.
+    reg [31:0] pc_seq;
+    wire [31:0] overlap_pc=pc_seq;
+`ifdef GBK_SIM
+    always @(posedge clk) if(!reset && exec_pending && pc_seq!==r[15]+(thumb ? 32'd2 : 32'd4))
+        $fatal(1,"sequential PC %h differs from PC %h plus size",pc_seq,r[15]);
+`endif
+    wire arm_overlap_safe=!arm_undefined && instr[27:26]==0 && rd!=15 &&
+        (instr[25] || !instr[4]) &&
+        ((instr[24:21]<8 || instr[24:21]>11) || instr[20]);
+    wire thumb_overlap_safe=!thumb_undefined &&
+        (thumb_instr[15:13]==0 || thumb_instr[15:13]==1 ||
+         (thumb_instr[15:10]==6'b010000 && thumb_instr[9:6]!=2 &&
+          thumb_instr[9:6]!=3 && thumb_instr[9:6]!=4 &&
+          thumb_instr[9:6]!=7 && thumb_instr[9:6]!=13) ||
+         (thumb_instr[15:10]==6'b010001 && thumb_instr[9:8]!=3 &&
+          thumb_rd_idx!=15 && thumb_rs_idx!=15));
     wire overlap_issue=TIMED_EXECUTION && !reset && !halted && exec_pending &&
         !data_cycle && !block_cycle && !swap_active && !instr_fetch_pending &&
-        fetch_enabled && !irq_pending && !(irq && !cpsr[7]) &&
+        fetch_enabled && !irq_pending && !(irq_q && !cpsr[7]) &&
         r[15][31:24]==3 && overlap_pc[31:24]==3 && fetched_overlap_safe;
 `ifdef GBK_SIM
     always @(posedge clk) if(!reset && exec_pending &&
@@ -793,7 +818,7 @@ module arm7tdmi_core #(
 `ifdef GBK_CPU_OVERLAP
                                   overlap_issue ||
 `endif
-                                  (!exec_pending && (fetch_enabled || instr_fetch_pending) && (!irq_pending || instr_fetch_pending)));
+                                  (!exec_pending && !load_finish && !block_finish && (fetch_enabled || instr_fetch_pending) && (!irq_pending || instr_fetch_pending)));
     assign bus_write  = swap_active ? swap_write_phase : block_cycle ? !block_load : (data_cycle && !data_load);
     // Fetches return the aligned instruction word in both ARM and Thumb.
     // Data width persists after a load/store and must tag only that cycle.
@@ -837,11 +862,21 @@ module arm7tdmi_core #(
     wire [31:0] block_user_value=`GBK_RF_BLOCK;
     wire [31:0] block_store_value=block_writeback && block_reg_index==block_base_reg && block_first_reg!=block_base_reg ?
         block_final_base : block_user_transfer ? block_user_value : `GBK_RF_BLOCK;
+    // Single-transfer store data is captured when the instruction executes
+    // (nothing writes registers between execute and the data cycle), so the
+    // store request does not wait on a register-file read.
+    reg [31:0] store_data_q;
     assign bus_wdata  = swap_active ? swap_store : block_cycle ?
-        (block_reg_index==15 ? r[15]+(block_thumb ? 4 : 12) : block_store_value) : (data_thumb ? (data_byte ? {24'b0, `GBK_RF_STORE[7:0]} :
-                                      (data_half ? {16'b0, `GBK_RF_STORE[15:0]} : `GBK_RF_STORE)) :
-                                    (data_byte ? {24'b0, `GBK_RF_RAW_RD[7:0]} :
-                                     (data_half ? {16'b0, `GBK_RF_RAW_RD[15:0]} : `GBK_RF_RAW_RD)));
+        (block_reg_index==15 ? r[15]+(block_thumb ? 4 : 12) : block_store_value) :
+        (data_byte ? {24'b0, store_data_q[7:0]} : (data_half ? {16'b0, store_data_q[15:0]} : store_data_q));
+`ifdef GBK_SIM
+    // Untimed only: timed stores write their base back at execute, so a
+    // data-cycle re-read of Rd = Rn would see the new base.
+    always @(posedge clk) if(!TIMED_EXECUTION && !reset && data_cycle && !data_load && !swap_active && !block_cycle &&
+        store_data_q!==(data_thumb ? `GBK_RF_STORE : `GBK_RF_RAW_RD))
+        $fatal(1,"execute-time store data %h differs from data-cycle read %h",store_data_q,
+            data_thumb ? `GBK_RF_STORE : `GBK_RF_RAW_RD);
+`endif
 
     // Select the architectural PC value in the register mux itself. A raw
     // sixteen-register read followed by a second PC-selection mux lengthens
@@ -994,7 +1029,10 @@ module arm7tdmi_core #(
         add_ext = 33'b0;
         data_offset = 32'b0;
 `ifdef GBK_SAVESTATE
-        arm_register_shift=instr[11:8]==15 ? 8'(r[15]+32'd8) : shared_raw_rs[7:0];
+        arm_register_shift_now=instr[11:8]==15 ? 8'(r[15]+32'd8) : shared_raw_rs[7:0];
+        // Register-specified shifts execute in two clocks (their ARM7
+        // internal cycle): the amount always comes from the register.
+        arm_register_shift=shift_amount_q;
         arm_shift_value=arm_rm_value;
 `ifdef GBK_SHARED_ARM_SHIFT
         // Address offsets always use the immediate-count form, including
@@ -1024,7 +1062,7 @@ module arm7tdmi_core #(
         multiply_b = `GBK_RF_RAW_RS;
         multiply_a_extended = {(instr[22] && multiply_a[31]),multiply_a};
         multiply_b_extended = {(instr[22] && multiply_b[31]),multiply_b};
-        multiply_product = multiply_a_extended * multiply_b_extended;
+        multiply_product = multiply_product_q;
         // Compute upper carry alternatives in parallel with the low word.
         // A full 64-bit accumulation chain exceeded the execution period.
         multiply_low_sum = {1'b0,multiply_product[31:0]} + {1'b0,`GBK_RF_RAW_RD};
@@ -1300,7 +1338,7 @@ module arm7tdmi_core #(
                 4'b0001: thumb_alu_result = `GBK_RF_THUMB_RD ^ `GBK_RF_THUMB_RS;
 `ifdef GBK_SHARED_THUMB_SHIFT
                 4'd2,4'd3,4'd4,4'd7:begin
-                    {thumb_alu_carry,thumb_alu_result}=shift_arm(`GBK_RF_THUMB_RD,`GBK_RF_THUMB_RS[7:0],
+                    {thumb_alu_carry,thumb_alu_result}=shift_arm(`GBK_RF_THUMB_RD,shift_amount_q,
                         {thumb_instr[8],thumb_instr[6]},1'b1,cpsr[29]);
                 end
 `else
@@ -1374,11 +1412,40 @@ module arm7tdmi_core #(
                                          (thumb_alu_result[31] != `GBK_RF_THUMB_RD[31]);
                 end
                 4'b1100: thumb_alu_result = `GBK_RF_THUMB_RD | `GBK_RF_THUMB_RS; // ORR
-                4'b1101: thumb_alu_result = `GBK_RF_THUMB_RD * `GBK_RF_THUMB_RS; // MUL
+                4'b1101: thumb_alu_result = thumb_product_q; // MUL (registered product)
                 4'b1110: thumb_alu_result = `GBK_RF_THUMB_RD & ~`GBK_RF_THUMB_RS; // BIC
                 4'b1111: thumb_alu_result = ~`GBK_RF_THUMB_RS; // MVN
             endcase
         end
+    end
+
+`ifdef GBK_SIM
+    always @(posedge clk) if(!reset && exec_pending && (data_cycle || block_cycle || swap_active || load_finish || block_finish || beat_valid))
+        $fatal(1,"pending instruction coexists with a data/block/swap/load cycle");
+`endif
+    // Two-clock execution: multiplies and register-specified shifts (both
+    // have ARM7 internal cycles). Flagging another instruction only delays
+    // it by a clock: the first clock has no effect.
+    // The IRQ line is registered (one clock of latency): the interrupt
+    // controller's flag reduction otherwise sits ahead of the overlap fetch
+    // decision and the whole bus response path.
+    reg irq_q;
+    always_ff @(posedge clk) irq_q<=!reset && irq;
+    assign execute_two_clock=thumb ?
+        (thumb_instr[15:6]==10'b0100001101 || (thumb_instr[15:10]==6'b010000 &&
+         (thumb_instr[9:6]==2 || thumb_instr[9:6]==3 || thumb_instr[9:6]==4 || thumb_instr[9:6]==7))) :
+        // ARM: every [27:25]=000 encoding with bit 4 set can use the shared
+        // shifter's register count (data processing, and encodings 0.4.0
+        // executes as such), except BX.
+        condition_pass(instr[31:28],cpsr) && !arm_undefined &&
+        instr[27:25]==3'b000 && instr[4] && instr[27:4]!=24'h12fff1;
+    always_ff @(posedge clk) begin
+        multiply_product_q<=multiply_a_extended*multiply_b_extended;
+        thumb_product_q<=`GBK_RF_THUMB_RD*`GBK_RF_THUMB_RS;
+        shift_amount_q<=thumb ? `GBK_RF_THUMB_RS[7:0] : arm_register_shift_now;
+        multiply_cycles_thumb_q<=multiply_cycles(`GBK_RF_THUMB_RS,1'b1);
+        multiply_cycles_long_q<=multiply_cycles(`GBK_RF_RAW_RS,instr[22]);
+        multiply_cycles_short_q<=multiply_cycles(`GBK_RF_RAW_RS,1'b1);
     end
 
     always_ff @(posedge clk) begin
@@ -1406,7 +1473,7 @@ module arm7tdmi_core #(
             cpsr <= 32'h000000D3;rf_bank_next=3'd3;
             thumb <= 1'b0;
             data_cycle <= 1'b0;
-            exec_pending <= 1'b0;
+            exec_pending <= 1'b0;exec_second <= 1'b0;load_finish <= 1'b0;load_swap_q <= 1'b0;beat_valid <= 1'b0;block_finish <= 1'b0;
             instr_reg <= 32'b0;
 `ifdef GBK_SAVESTATE
             fetched_read_indices<=0;fetched_overlap_safe<=0;
@@ -1718,120 +1785,28 @@ module arm7tdmi_core #(
             // Latch rather than immediately vectoring.  If a fetch began on
             // the same edge as the IRQ, the bus must finish that transaction
             // before its response can be safely discarded.
-            if (irq && !cpsr[7])
+            if (irq_q && !cpsr[7])
                 irq_pending <= 1'b1;
             if (!data_cycle && !block_cycle && !exec_pending &&
                 !irq_pending && bus_valid && !bus_ready)
                 instr_fetch_pending <= 1'b1;
 
-            if (timing_irq) begin
-            // ARM7 IRQ entry: save CPSR, switch to IRQ mode/ARM state, and
-            // vector through 00000018. The banked SP/LR state is enough for
-            // the normal BIOS-style IRQ prologue and return sequence.
-            if (debug_irq_counts[31:16] != 16'hffff)
-                debug_irq_counts[31:16] <= debug_irq_counts[31:16] + 1'b1;
-            irq_spsr <= cpsr;
-            save_bank(rf_sp_value,rf_lr_value);
-            restore_bank(5'h12,rf_sp_value,rf_lr_value,1'b0);
-            // SUBS PC,LR,#4 must resume at the interrupted next instruction
-            // in either state.  r[15] already names that next instruction.
-            switch_high_regs(5'h12); write_main_physical(5'd23,r[15] + 4);
-            if (!first_irq_entry_seen) begin
-                first_irq_entry_seen <= 1'b1;
-                debug_first_irq_entry_lr <= r[15] + 4;
-            end
-            r[15] <= 32'h00000018;
-            cpsr[4:0] <= 5'h12;rf_bank_next=3'd2;
-            cpsr[5] <= 1'b0;
-            cpsr[7] <= 1'b1;
-            thumb <= 1'b0;
-            instr_reg <= 32'b0;
-`ifdef GBK_SAVESTATE
-            fetched_read_indices<=0;fetched_overlap_safe<=0;
-            fetched_rm_value<=0;fetched_rm_pc<=0;
-`endif
-            data_cycle <= 1'b0;
-            exec_pending <= 1'b0;
-            irq_pending <= 1'b0;
-        end else if (bus_ready && block_cycle) begin
-            if (block_load)
-                if (block_reg_index == 4'hF)begin
-                    if(!block_restore_psr)r[15] <= block_thumb ? {bus_rdata[31:1],1'b0} : {bus_rdata[31:2],2'b0};
-                end else if(block_user_transfer)write_user_register(block_reg_index,bus_rdata);
-                else write_main(block_reg_index,bus_rdata);
-            if (block_remaining == (16'b1 << block_reg_index)) begin
-                block_cycle <= 1'b0;
-                if(block_restore_psr)begin
-                    return_exception(bus_rdata,rf_sp_value,rf_lr_value);
-                    if(block_writeback && block_base_reg>=13)
-                        write_aux_physical(physical_from_code(rf_bank,block_base_reg),block_final_base);
-                    if(block_writeback && block_base_reg<13)begin
-                        if(block_base_reg>=8 && ((cpsr[4:0]==5'h11)!=(current_spsr[4:0]==5'h11)))begin
-                            if(cpsr[4:0]==5'h11)write_high_shadow(1'b1,3'(block_base_reg-8),block_final_base);
-                            else write_high_shadow(1'b0,3'(block_base_reg-8),block_final_base);
-                        end else write_aux(block_base_reg,block_final_base);
-                    end
-                end else begin
-                    if (block_writeback)write_aux(block_base_reg,block_final_base);
-                    if (!(block_load && block_reg_index == 4'hF))r[15] <= r[15] + (block_thumb ? 2 : 4);
-                    if (block_load && block_reg_index == 4'hF)thumb <= block_thumb;
+            // Execution is selected from registered state only: a pending
+            // instruction never coexists with a data, block, swap or load
+            // completion, IRQ entry or fetch completion (checked in simulation).
+            if (beat_valid) begin
+                beat_valid <= 1'b0;
+                if (beat_index != 4'hF) begin
+                    if (beat_user) write_user_register(beat_index,beat_data);
+                    else write_main(beat_index,beat_data);
                 end
-            end else begin
-                block_remaining <= block_remaining & ~(16'b1 << block_reg_index);
-                block_reg_index <= first_reg(block_remaining & ~(16'b1 << block_reg_index));
-                block_addr <= block_addr + 4;
             end
-        end else if (bus_ready && data_cycle && swap_active && !swap_write_phase) begin
-            swap_result<=bus_rdata;swap_write_phase<=1;
-        end else if (bus_ready && data_cycle) begin
-            if (data_load) begin
-                if (data_byte && load_rd != 4'hF)
-                    write_main(load_rd,data_signed
-                        ? {{24{load_bus_data[(bus_addr[1:0] * 8) + 7]}}, load_bus_data[(bus_addr[1:0] * 8) +: 8]}
-                        : (load_bus_data >> (bus_addr[1:0] * 8)) & 32'h000000ff);
-                // ARM7TDMI odd-address halfword loads: LDRH returns the
-                // aligned halfword rotated right by 8, and LDRSH loads the
-                // addressed byte sign-extended (as LDRSB).
-                else if (data_half && load_rd != 4'hF)
-                    write_main(load_rd,data_signed
-                        ? (bus_addr[0] ? {{24{load_half_word[15]}}, load_half_word[15:8]} :
-                                         {{16{load_half_word[15]}}, load_half_word})
-                        : (bus_addr[0] ? {load_half_word[7:0], 16'd0, load_half_word[15:8]} :
-                                         {16'd0, load_half_word}));
-                else if (load_rd != 4'hF)
-                    write_main(load_rd,load_word_data);
-            end
-            if (data_load && load_rd == 4'hF)
-                r[15] <= {load_word_data[31:2], 2'b00};
-            else
-                r[15] <= r[15] + (data_thumb ? 2 : 4);
-                if (data_writeback)
-                    write_aux(data_base_reg,TIMED_EXECUTION ? transfer_writeback : alu_result);
-            data_cycle <= 1'b0;
-            if(swap_active)begin swap_active<=0;swap_write_phase<=0;data_byte<=0;end
-            data_load <= 1'b0;
-            data_signed <= 1'b0;
-        end else if (bus_ready && bus_valid && !exec_pending) begin
-            if (irq_pending && instr_fetch_pending) begin
-                // This is the response belonging to the fetch that was
-                // issued before IRQ became pending.  It is not the vector
-                // word and must not be executed with PC=00000018.
-                instr_fetch_pending <= 1'b0;
-            end else begin
-                instr_reg <= bus_rdata;
-`ifdef GBK_SAVESTATE
-                fetched_read_indices<=decode_read_indices(bus_rdata,thumb,r[15][1]);
-                fetched_overlap_safe<=decode_overlap_safe(bus_rdata,thumb,r[15][1]);
-                fetched_rm_value<=rf_rm_value;
-                fetched_rm_pc<=decode_rm_index(bus_rdata,thumb,r[15][1])==15;
-`endif
-                exec_pending <= 1'b1;
-                instr_fetch_pending <= 1'b0;
-            end
+            if (exec_pending && !exec_second && execute_two_clock) begin
+                exec_second <= 1'b1;
             end else if (exec_pending && thumb && thumb_undefined) begin
                 take_undefined();
             end else if (exec_pending && thumb) begin
-            exec_pending <= 1'b0;
+            exec_pending <= 1'b0;exec_second <= 1'b0;
             debug_instr_reg <= {16'b0, thumb_instr};
             if (thumb_instr[15:11] == 5'b11000 || thumb_instr[15:11] == 5'b11001) begin
                 block_cycle <= 1'b1;
@@ -1876,6 +1851,7 @@ module arm7tdmi_core #(
                 // the memory response may arrive several clocks later.
                 debug_data_instr <= {16'b0, thumb_instr};
                 data_cycle <= 1'b1;
+                store_data_q <= arm_rm_value;
                 data_load <= (thumb_instr[15:12] == 4'b0101) ?
                              (thumb_instr[11:9] >= 3'b011) :
                              (thumb_instr[15:13] == 3'b011) ? thumb_instr[11] :
@@ -2107,7 +2083,7 @@ module arm7tdmi_core #(
                     r[15] <= r[15] + 4 + {{23{thumb_instr[7]}}, thumb_instr[7:0], 1'b0};
             end
         end else if (exec_pending && !thumb) begin
-            exec_pending <= 1'b0;
+            exec_pending <= 1'b0;exec_second <= 1'b0;
             debug_instr_reg <= instr;
             if (condition_pass(instr[31:28], cpsr)) begin
                 if(arm_undefined) begin
@@ -2241,6 +2217,7 @@ module arm7tdmi_core #(
                     debug_data_instr <= instr;
                     data_cycle <= 1'b1;
                     load_rd <= rd;
+                    store_data_q <= shared_raw_rd;
                     data_load <= instr[20];
                     data_byte <= instr[7:4] == 4'b1101;
                     data_half <= (instr[7:4] == 4'b1011) || (instr[7:4] == 4'b1111);
@@ -2248,6 +2225,12 @@ module arm7tdmi_core #(
                     data_thumb <= 1'b0;
                     data_pre <= instr[24];
                     data_writeback <= !instr[24] || instr[21];
+                    // Timed stores write the base back at execute: nothing
+                    // runs before the data cycle, whose address and data are
+                    // registered. Base PC keeps the completion-time order.
+                    if(TIMED_EXECUTION && !instr[20] && (!instr[24] || instr[21]) && instr[19:16]!=4'hf)begin
+                        write_aux(instr[19:16],alu_result);data_writeback <= 1'b0;
+                    end
                     data_base_reg <= instr[19:16];
                 end else if (instr[27:26] == 2'b00) begin
                     r[15] <= r[15] + 4;
@@ -2273,6 +2256,7 @@ module arm7tdmi_core #(
                     debug_data_instr <= instr;
                     data_cycle <= 1'b1;
                     load_rd <= rd;
+                    store_data_q <= shared_raw_rd;
                     data_load <= instr[20];
                     data_byte <= instr[22];
                     data_half <= 1'b0;
@@ -2280,6 +2264,12 @@ module arm7tdmi_core #(
                     data_thumb <= 1'b0;
                     data_pre <= instr[24];
                     data_writeback <= !instr[24] || instr[21];
+                    // Timed stores write the base back at execute: nothing
+                    // runs before the data cycle, whose address and data are
+                    // registered. Base PC keeps the completion-time order.
+                    if(TIMED_EXECUTION && !instr[20] && (!instr[24] || instr[21]) && instr[19:16]!=4'hf)begin
+                        write_aux(instr[19:16],alu_result);data_writeback <= 1'b0;
+                    end
                     data_base_reg <= instr[19:16];
                 end else if (instr[27:25] == 3'b101) begin
                     if (instr[24]) write_main(4'd14,r[15] + 4);
@@ -2290,6 +2280,122 @@ module arm7tdmi_core #(
             end
             if (!condition_pass(instr[31:28], cpsr))
                 r[15] <= r[15] + 4;
+            end else if (timing_irq) begin
+            // ARM7 IRQ entry: save CPSR, switch to IRQ mode/ARM state, and
+            // vector through 00000018. The banked SP/LR state is enough for
+            // the normal BIOS-style IRQ prologue and return sequence.
+            if (debug_irq_counts[31:16] != 16'hffff)
+                debug_irq_counts[31:16] <= debug_irq_counts[31:16] + 1'b1;
+            irq_spsr <= cpsr;
+            save_bank(rf_sp_value,rf_lr_value);
+            restore_bank(5'h12,rf_sp_value,rf_lr_value,1'b0);
+            // SUBS PC,LR,#4 must resume at the interrupted next instruction
+            // in either state.  r[15] already names that next instruction.
+            switch_high_regs(5'h12); write_main_physical(5'd23,r[15] + 4);
+            if (!first_irq_entry_seen) begin
+                first_irq_entry_seen <= 1'b1;
+                debug_first_irq_entry_lr <= r[15] + 4;
+            end
+            r[15] <= 32'h00000018;
+            cpsr[4:0] <= 5'h12;rf_bank_next=3'd2;
+            cpsr[5] <= 1'b0;
+            cpsr[7] <= 1'b1;
+            thumb <= 1'b0;
+            instr_reg <= 32'b0;
+`ifdef GBK_SAVESTATE
+            // The next fetch replaces the fetch-time captures; no clear here.
+`endif
+            data_cycle <= 1'b0;
+            exec_pending <= 1'b0;exec_second <= 1'b0;
+            irq_pending <= 1'b0;
+        end else if (bus_ready && block_cycle) begin
+            // Block beats are registered; each load beat's register write
+            // happens the following clock (in parallel with the next beat),
+            // and the last beat's work happens in block_finish.
+            beat_valid <= block_load;beat_data <= bus_rdata;
+            beat_index <= block_reg_index;beat_user <= block_user_transfer;
+            if (block_remaining == (16'b1 << block_reg_index)) begin
+                block_cycle <= 1'b0;block_finish <= 1'b1;
+            end else begin
+                block_remaining <= block_remaining & ~(16'b1 << block_reg_index);
+                block_reg_index <= first_reg(block_remaining & ~(16'b1 << block_reg_index));
+                block_addr <= block_addr + 4;
+            end
+        end else if (block_finish) begin
+            block_finish <= 1'b0;
+            if (block_load && block_reg_index == 4'hF && !block_restore_psr)
+                r[15] <= block_thumb ? {beat_data[31:1],1'b0} : {beat_data[31:2],2'b0};
+            begin
+                if(block_restore_psr)begin
+                    return_exception(beat_data,rf_sp_value,rf_lr_value);
+                    if(block_writeback && block_base_reg>=13)
+                        write_aux_physical(physical_from_code(rf_bank,block_base_reg),block_final_base);
+                    if(block_writeback && block_base_reg<13)begin
+                        if(block_base_reg>=8 && ((cpsr[4:0]==5'h11)!=(current_spsr[4:0]==5'h11)))begin
+                            if(cpsr[4:0]==5'h11)write_high_shadow(1'b1,3'(block_base_reg-8),block_final_base);
+                            else write_high_shadow(1'b0,3'(block_base_reg-8),block_final_base);
+                        end else write_aux(block_base_reg,block_final_base);
+                    end
+                end else begin
+                    if (block_writeback)write_aux(block_base_reg,block_final_base);
+                    if (!(block_load && block_reg_index == 4'hF))r[15] <= r[15] + (block_thumb ? 2 : 4);
+                    if (block_load && block_reg_index == 4'hF)thumb <= block_thumb;
+                end
+            end
+        end else if (bus_ready && data_cycle && swap_active && !swap_write_phase) begin
+            swap_result<=bus_rdata;swap_write_phase<=1;
+        end else if (bus_ready && data_cycle && data_load && !load_finish) begin
+            load_q <= load_capture_data;load_lo_q <= bus_addr[1:0];load_finish <= 1'b1;
+            load_swap_q <= swap_active;data_cycle <= 1'b0;
+            if(swap_active)begin swap_active<=0;swap_write_phase<=0; end
+        end else if ((bus_ready && data_cycle) || load_finish) begin
+            load_finish <= 1'b0;
+            if(load_finish && load_swap_q)data_byte <= 1'b0;
+            if (data_load) begin
+                if (data_byte && load_rd != 4'hF)
+                    write_main(load_rd,data_signed
+                        ? {{24{load_bus_data[(load_lo * 8) + 7]}}, load_bus_data[(load_lo * 8) +: 8]}
+                        : (load_bus_data >> (load_lo * 8)) & 32'h000000ff);
+                // ARM7TDMI odd-address halfword loads: LDRH returns the
+                // aligned halfword rotated right by 8, and LDRSH loads the
+                // addressed byte sign-extended (as LDRSB).
+                else if (data_half && load_rd != 4'hF)
+                    write_main(load_rd,data_signed
+                        ? (load_lo[0] ? {{24{load_half_word[15]}}, load_half_word[15:8]} :
+                                         {{16{load_half_word[15]}}, load_half_word})
+                        : (load_lo[0] ? {load_half_word[7:0], 16'd0, load_half_word[15:8]} :
+                                         {16'd0, load_half_word}));
+                else if (load_rd != 4'hF)
+                    write_main(load_rd,load_word_data);
+            end
+            if (data_load && load_rd == 4'hF)
+                r[15] <= {load_word_data[31:2], 2'b00};
+            else
+                r[15] <= r[15] + (data_thumb ? 2 : 4);
+                if (data_writeback)
+                    write_aux(data_base_reg,TIMED_EXECUTION ? transfer_writeback : alu_result);
+            data_cycle <= 1'b0;
+            if(swap_active)begin swap_active<=0;swap_write_phase<=0;data_byte<=0;end
+            data_load <= 1'b0;
+            data_signed <= 1'b0;
+        end else if (bus_ready && bus_valid && !exec_pending) begin
+            if (irq_pending && instr_fetch_pending) begin
+                // This is the response belonging to the fetch that was
+                // issued before IRQ became pending.  It is not the vector
+                // word and must not be executed with PC=00000018.
+                instr_fetch_pending <= 1'b0;
+            end else begin
+                instr_reg <= bus_rdata;
+`ifdef GBK_SAVESTATE
+                fetched_read_indices<=decode_read_indices(bus_rdata,thumb,r[15][1]);
+                pc_seq<=r[15]+(thumb ? 32'd2 : 32'd4);
+                fetched_overlap_safe<=decode_overlap_safe(bus_rdata,thumb,r[15][1]);
+                fetched_rm_value<=rf_rm_value;
+                fetched_rm_pc<=decode_rm_index(bus_rdata,thumb,r[15][1])==15;
+`endif
+                exec_pending <= 1'b1;
+                instr_fetch_pending <= 1'b0;
+            end
         end
         end
 `ifdef GBK_CPU_OVERLAP
@@ -2300,6 +2406,7 @@ module arm7tdmi_core #(
             if(bus_ready)begin
                 instr_reg<=bus_rdata;
                 fetched_read_indices<=decode_read_indices(bus_rdata,thumb,overlap_pc[1]);
+                pc_seq<=pc_seq+(thumb ? 32'd2 : 32'd4);
                 fetched_overlap_safe<=decode_overlap_safe(bus_rdata,thumb,overlap_pc[1]);
                 // Logical-index forwarding, as in 0.4.0: the retiring
                 // instruction's main write uses the same bank code.
