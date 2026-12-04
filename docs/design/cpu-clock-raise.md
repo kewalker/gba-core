@@ -178,3 +178,47 @@ slots. Restoring the current mode's slots from words 13/14 takes
 precedence, so old images load unchanged; a new capture differs from
 0.4.0 only in the current mode's stale bank words (and the image
 checksum). Serial rings for banked SP/LR shift by read-modify-write.
+
+### Milestone 1 result (December 3)
+
+Integrated in `arm7tdmi_core.sv` (the standalone `gba_cpu_regfile` module
+stays as the tested model; the arrays are written inside the CPU's clocked
+block, where the write intents are known).
+
+- Area: 17,073 ALMs at 39.936 MHz (0.4.0: 17,917), all twelve register-file
+  arrays inferred as MLAB.
+- Registered bank code `rf_bank` (updated with the CPSR mode bits) instead of
+  a mode decode on every read.
+- Per-logical live-value bits `logical_live` / `logical_aux` are registered
+  from the next bank code and next table, so a read port is a 15:1 bit select
+  by its index plus the MLAB read. The fetch-time Rm read (late index from
+  the IWRAM hit) depends on this.
+- Debug register outputs read a view that only diagnostic and simulation
+  builds compile: Quartus infers RAM before removing unused outputs, so extra
+  read addresses would turn a copy into flip-flops.
+- Timing at 39.936 MHz: -0.15 to -0.55 ns (fitter variation) on one path,
+  Rs read -> long multiply-accumulate -> register-file write data (MLAB
+  data-in setup). Milestone 2 registers the operands before execute, which
+  removes the read from this path.
+
+Verification:
+- Lockstep differential against 0.4.0 with its System->User MSR fix: 24
+  configurations (12 seeds, timed and untimed), 200 runs x 5,000 clocks
+  each, every mode, ARM and Thumb.
+- 45 historical oracles with their register pokes and peeks rewritten for the
+  physical file (sim-only `sim_poke*`, `sim_set_cpsr`, `rf_view`, `sim_bank`).
+- IWRAM loop 1,863 clocks (0.4.0: 1,863), VRAM/audio/word-reuse DMA benches.
+- Memories machine roundtrip: capture byte-identical to 0.4.0.
+
+0.4.0 defect found by the differential: MSR from System to User mode loses
+R13/R14 (bank save and restore hit the same User/System storage in one
+clock). The new core keeps them, as the architecture requires.
+
+66.56 MHz census after milestone 1 (`build/cpu-census-66g`): worst -10.52 ns,
+10,136 endpoints (before: -8.15, 8,412). Worst path: bank code -> Rs read
+address -> MLAB read (~6 ns) -> multiply (4.9 ns) -> 64-bit accumulate
+(~2.9 ns) -> N/Z/C/V -> CPSR (~7.4 ns). The MLAB read is slower than the
+flip-flop mux it replaced, which is why the census is worse; milestone 2
+moves the read out of execute. Even from registered operands, multiply,
+accumulate and flags exceed 15 ns, so long multiplies need two physical
+clocks (their guest cycle charges are unchanged).

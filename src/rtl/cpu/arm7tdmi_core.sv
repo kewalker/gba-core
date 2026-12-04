@@ -130,26 +130,103 @@ module arm7tdmi_core #(
         endcase
     end
 
+    // r[15] is the PC. R0-R14 of every mode live in the physical register
+    // file below; r[0..14] is unused storage kept only as a name.
     logic [31:0] r[0:15];
+    logic [31:0] cpsr;
+    wire [31:0] rf_sp_value,rf_lr_value;
     // One shared destination mux for ordinary register writes, plus the
     // second write needed by long multiply and transfer writeback. PC writes
     // stay at their original statement positions to retain branch precedence.
     reg main_write_enable,aux_write_enable;
     reg [3:0] main_write_index,aux_write_index;
     reg [31:0] main_write_data,aux_write_data;
+    // CPU rewrite milestone 1: physical register file. 30 registers in
+    // LUT-RAM addressed by (mode, register): 0-7 R0-R7, 8-12 R8-R12
+    // user/system, 13-17 R8-R12 FIQ, 18/19 SP/LR user/system, 20/21 FIQ,
+    // 22/23 IRQ, 24/25 SVC, 26/27 ABT, 28/29 UND. A mode change only moves
+    // the mapping; nothing is copied between banks. Each read port has its
+    // own copy of the main-port and aux-port banks; a live-value table says
+    // which bank last wrote a register, and an unwritten register reads 0.
+    function automatic [4:0] physical_index(input [4:0] mode,input [3:0] register_number);
+        begin
+            if(register_number<8) physical_index={1'b0,register_number};
+            else if(register_number<13) physical_index=mode==5'h11 ? 5'd5+register_number : {1'b0,register_number};
+            else case(mode)
+                5'h11: physical_index=register_number==13 ? 5'd20 : 5'd21;
+                5'h12: physical_index=register_number==13 ? 5'd22 : 5'd23;
+                5'h13: physical_index=register_number==13 ? 5'd24 : 5'd25;
+                5'h17: physical_index=register_number==13 ? 5'd26 : 5'd27;
+                5'h1b: physical_index=register_number==13 ? 5'd28 : 5'd29;
+                default: physical_index=register_number==13 ? 5'd18 : 5'd19;
+            endcase
+        end
+    endfunction
+    // The bank code changes on the same edges as CPSR's mode bits, so the
+    // register file's addresses come from registers, not a CPSR decode:
+    // 0 User/System (and invalid modes), 1 FIQ, 2 IRQ, 3 SVC, 4 ABT, 5 UND.
+    function automatic [2:0] bank_code(input [4:0] mode);
+        case(mode)
+            5'h11:bank_code=3'd1; 5'h12:bank_code=3'd2; 5'h13:bank_code=3'd3;
+            5'h17:bank_code=3'd4; 5'h1b:bank_code=3'd5; default:bank_code=3'd0;
+        endcase
+    endfunction
+    function automatic [4:0] physical_from_code(input [2:0] code,input [3:0] register_number);
+        begin
+            if(register_number<8) physical_from_code={1'b0,register_number};
+            else if(register_number<13) physical_from_code=code==3'd1 ? 5'd5+register_number : {1'b0,register_number};
+            else physical_from_code=(code==3'd0 ? 5'd18 : code==3'd1 ? 5'd20 : code==3'd2 ? 5'd22 :
+                code==3'd3 ? 5'd24 : code==3'd4 ? 5'd26 : 5'd28)+(register_number==14 ? 5'd1 : 5'd0);
+        end
+    endfunction
+    reg [2:0] rf_bank,rf_bank_next;
+    reg [4:0] main_write_physical,aux_write_physical;
     task automatic write_main(input [3:0] index,input [31:0] value);
         begin
             if(index==15)r[15]<=value;
-            else begin main_write_enable=1;main_write_index=index;main_write_data=value;end
+            else begin main_write_enable=1;main_write_index=index;main_write_physical=physical_from_code(rf_bank,index);main_write_data=value;end
         end
     endtask
     task automatic write_aux(input [3:0] index,input [31:0] value);
         begin
             if(index==15)r[15]<=value;
-            else begin aux_write_enable=1;aux_write_index=index;aux_write_data=value;end
+            else begin aux_write_enable=1;aux_write_index=index;aux_write_physical=physical_from_code(rf_bank,index);aux_write_data=value;end
         end
     endtask
-    logic [31:0] cpsr;
+    // Writes to a register of another mode (exception links, user-bank
+    // transfers, LDM^ writeback, state restore).
+    task automatic write_main_physical(input [4:0] physical,input [31:0] value);
+        begin main_write_enable=1;main_write_index=4'hf;main_write_physical=physical;main_write_data=value; end
+    endtask
+    task automatic write_aux_physical(input [4:0] physical,input [31:0] value);
+        begin aux_write_enable=1;aux_write_index=4'hf;aux_write_physical=physical;aux_write_data=value; end
+    endtask
+    reg [29:0] rf_written,rf_aux_newest,written_next,newest_next;
+    (* ramstyle="MLAB, no_rw_check" *) reg [31:0] rf_main_rn[0:31],rf_aux_rn[0:31],rf_main_rs[0:31],rf_aux_rs[0:31];
+    (* ramstyle="MLAB, no_rw_check" *) reg [31:0] rf_main_rd[0:31],rf_aux_rd[0:31],rf_main_rm[0:31],rf_aux_rm[0:31];
+    (* ramstyle="MLAB, no_rw_check" *) reg [31:0] rf_main_sp[0:31],rf_aux_sp[0:31],rf_main_lr[0:31],rf_aux_lr[0:31];
+    // Current-mode view of R0-R14 for the debug outputs and test benches.
+    // Only diagnostic and simulation builds read it: Quartus infers RAM
+    // before removing unused outputs, so fifteen extra read addresses would
+    // turn the Rd copy into flip-flops even when nothing consumes them.
+`ifdef GBK_DIAGNOSTIC
+`define GBK_RF_VIEW
+`endif
+`ifdef GBK_SIM
+`define GBK_RF_VIEW
+`endif
+    wire [31:0] rf_view[0:15];
+    genvar view_index;
+    generate for(view_index=0;view_index<15;view_index=view_index+1)begin: logical_view
+`ifdef GBK_RF_VIEW
+        wire [4:0] physical=physical_from_code(rf_bank,4'(view_index));
+        assign rf_view[view_index]=rf_read(physical,rf_written,rf_aux_newest,rf_main_rd[physical],rf_aux_rd[physical]);
+`else
+        assign rf_view[view_index]=32'd0;
+`endif
+    end endgenerate
+`undef GBK_RF_VIEW
+    assign rf_view[15]=r[15];
     logic        thumb;
     logic        data_cycle;
     logic        exec_pending;
@@ -204,7 +281,7 @@ module arm7tdmi_core #(
     // duplicate 352-bit bank here; the last execution tuple remains stable
     // through the first fetch at PC zero, including an immediately ready bus.
     assign debug_restart_context = {restart_read_data,restart_read_addr,last_exec_lr,
-        r[13],r[3],debug_execution_state[31:0],debug_execution_state[63:32],
+        rf_sp_value,rf_view[3],debug_execution_state[31:0],debug_execution_state[63:32],
         debug_execution_state[95:64],last_exec_cpsr,last_exec_instr,last_exec_pc};
     logic [31:0] svc_sp_bank, svc_lr_bank, svc_spsr;
     logic [31:0] und_sp_bank,und_lr_bank,und_spsr;
@@ -347,20 +424,18 @@ module arm7tdmi_core #(
     reg high_shadow_enable,high_shadow_fiq;
     reg [2:0] high_shadow_index;
     reg [31:0] high_shadow_data;
+    // The register file follows CPSR, so bank switches need no copying.
     task automatic switch_high_regs(input [4:0] new_mode);
-        begin high_switch_enable=1;high_switch_fiq=new_mode==5'h11;high_new_mode=new_mode;end
+        begin end
     endtask
     task automatic save_bank(input [31:0] sp_value,lr_value);
-        begin bank_save_enable=1;bank_save_sp=sp_value;bank_save_lr=lr_value;end
+        begin end
     endtask
     task automatic restore_bank(input [4:0] mode,input [31:0] same_sp,same_lr,input restore_lr);
-        begin
-            bank_restore_enable=1;bank_restore_mode=mode;bank_restore_lr=restore_lr;
-            bank_same_sp=same_sp;bank_same_lr=same_lr;
-        end
+        begin end
     endtask
     task automatic write_high_shadow(input fiq_bank,input [2:0] index,input [31:0] value);
-        begin high_shadow_enable=1;high_shadow_fiq=fiq_bank;high_shadow_index=index;high_shadow_data=value;end
+        write_aux_physical(fiq_bank ? 5'd13+5'(index) : 5'd8+5'(index),value);
     endtask
 `ifdef GBK_SAVESTATE
     // Exception return and state capture share the existing SPSR read mux.
@@ -388,21 +463,19 @@ module arm7tdmi_core #(
             save_bank(saved_sp,saved_lr);
             restore_bank(current_spsr[4:0],saved_sp,saved_lr,1'b1);
             switch_high_regs(current_spsr[4:0]);
-            cpsr<=current_spsr;thumb<=current_spsr[5];
+            cpsr<=current_spsr;rf_bank_next=bank_code(current_spsr[4:0]);thumb<=current_spsr[5];
             r[15]<=current_spsr[5] ? {target[31:1],1'b0} : {target[31:2],2'b0};
             if(cpsr[4:0]==5'h12)begin
                 if(debug_irq_counts[15:0]!=16'hffff)debug_irq_counts[15:0]<=debug_irq_counts[15:0]+1'b1;
-                if(!first_irq_return_seen)begin first_irq_return_seen<=1;debug_first_irq_return_lr<=r[14];end
+                if(!first_irq_return_seen)begin first_irq_return_seen<=1;debug_first_irq_return_lr<=rf_lr_value;end
             end
         end
     endtask
     wire privileged_bank=cpsr[4:0]!=5'h10 && cpsr[4:0]!=5'h1f;
     task automatic write_user_register(input [3:0] index,input [31:0] value);
         begin
-            if(privileged_bank && index==13)user_sp_bank<=value;
-            else if(privileged_bank && index==14)user_lr_bank<=value;
-            else if(cpsr[4:0]==5'h11 && index>=8 && index<=12)write_high_shadow(1'b0,3'(index-8),value);
-            else write_main(index,value);
+            // User/System bank, whatever the current mode.
+            write_main_physical(physical_from_code(3'd0,index),value);
         end
     endtask
     wire arm_undefined=(instr[27:25]==3'b011 && instr[4]) ||
@@ -414,10 +487,10 @@ module arm7tdmi_core #(
     task automatic take_undefined;
         begin
             und_spsr<=cpsr;
-            save_bank(r[13],r[14]);
-            restore_bank(5'h1b,r[13],r[14],1'b0);
-            switch_high_regs(5'h1b); und_lr_bank<=r[15]+(thumb ? 2 : 4);r[14]<=r[15]+(thumb ? 2 : 4);
-            r[15]<=4;cpsr[4:0]<=5'h1b;cpsr[5]<=0;cpsr[7]<=1;thumb<=0;
+            save_bank(rf_sp_value,rf_lr_value);
+            restore_bank(5'h1b,rf_sp_value,rf_lr_value,1'b0);
+            switch_high_regs(5'h1b); write_main_physical(5'd29,r[15]+(thumb ? 2 : 4));
+            r[15]<=4;cpsr[4:0]<=5'h1b;rf_bank_next=3'd5;cpsr[5]<=0;cpsr[7]<=1;thumb<=0;
             exec_pending<=0;data_cycle<=0;block_cycle<=0;
         end
     endtask
@@ -476,7 +549,13 @@ module arm7tdmi_core #(
         else state_register_access<=state_drained;
     end
     assign state_quiescent=state_drained && state_register_access;
-    assign state_valid=state_quiescent && state_addr<45;
+    // Hold the next Memories access while restored R8-R14 move into the
+    // restored mode's slots (see restore_window).
+    reg [31:0] restore_window[0:6];
+    reg [6:0] restore_window_pending;
+    reg restore_flush;
+    wire restore_flushing=restore_flush && restore_window_pending!=0;
+    assign state_valid=state_quiescent && state_addr<45 && !restore_flushing;
     wire fetch_enabled=(!TIMED_EXECUTION || execution_enable) && !state_hold;
 `else
     wire fetch_enabled=!TIMED_EXECUTION || execution_enable;
@@ -502,52 +581,17 @@ module arm7tdmi_core #(
             6'd15:state_rdata=r[15];
             6'd16:state_rdata=cpsr;
             6'd17:state_rdata={30'd0,irq_pending,thumb};
+            // Banked SP/LR words read their physical slots (the Rd port).
+            6'd18,6'd19,6'd20,6'd21,6'd23,6'd24,6'd26,6'd27,6'd29,6'd30,6'd32,6'd33:
 `ifdef GBK_STATE_SERIAL
-            6'd18:state_rdata={31'd0,user_sp_bank[0]};
-            6'd19:state_rdata={31'd0,user_lr_bank[0]};
-            6'd20:state_rdata={31'd0,svc_sp_bank[0]};
-            6'd21:state_rdata={31'd0,svc_lr_bank[0]};
+                state_rdata={31'd0,rf_rd_value[0]};
 `else
-            6'd18:state_rdata=user_sp_bank;
-            6'd19:state_rdata=user_lr_bank;
-            6'd20:state_rdata=svc_sp_bank;
-            6'd21:state_rdata=svc_lr_bank;
+                state_rdata=rf_rd_value;
 `endif
-            6'd22:state_rdata=current_spsr;
-`ifdef GBK_STATE_SERIAL
-            6'd23:state_rdata={31'd0,irq_sp_bank[0]};
-            6'd24:state_rdata={31'd0,irq_lr_bank[0]};
-`else
-            6'd23:state_rdata=irq_sp_bank;
-            6'd24:state_rdata=irq_lr_bank;
-`endif
-            6'd25:state_rdata=current_spsr;
-`ifdef GBK_STATE_SERIAL
-            6'd26:state_rdata={31'd0,und_sp_bank[0]};
-            6'd27:state_rdata={31'd0,und_lr_bank[0]};
-`else
-            6'd26:state_rdata=und_sp_bank;
-            6'd27:state_rdata=und_lr_bank;
-`endif
-            6'd28:state_rdata=current_spsr;
-`ifdef GBK_STATE_SERIAL
-            6'd29:state_rdata={31'd0,fiq_sp_bank[0]};
-            6'd30:state_rdata={31'd0,fiq_lr_bank[0]};
-`else
-            6'd29:state_rdata=fiq_sp_bank;
-            6'd30:state_rdata=fiq_lr_bank;
-`endif
-            6'd31:state_rdata=current_spsr;
-`ifdef GBK_STATE_SERIAL
-            6'd32:state_rdata={31'd0,abt_sp_bank[0]};
-            6'd33:state_rdata={31'd0,abt_lr_bank[0]};
-`else
-            6'd32:state_rdata=abt_sp_bank;
-            6'd33:state_rdata=abt_lr_bank;
-`endif
-            6'd34:state_rdata=current_spsr;
-            6'd35,6'd36,6'd37,6'd38,6'd39:state_rdata=cpsr[4:0]==5'h11 ? inactive_read_value : 32'd0;
-            6'd40,6'd41,6'd42,6'd43,6'd44:state_rdata=cpsr[4:0]!=5'h11 ? inactive_read_value : 32'd0;
+            6'd22,6'd25,6'd28,6'd31,6'd34:state_rdata=current_spsr;
+            // Inactive R8-R12 bank: user words in FIQ, FIQ words otherwise.
+            6'd35,6'd36,6'd37,6'd38,6'd39:state_rdata=cpsr[4:0]==5'h11 ? rf_rd_value : 32'd0;
+            6'd40,6'd41,6'd42,6'd43,6'd44:state_rdata=cpsr[4:0]!=5'h11 ? rf_rd_value : 32'd0;
             default:state_rdata=0;
         endcase
     end
@@ -687,12 +731,12 @@ module arm7tdmi_core #(
     endfunction
 
     assign debug_pc   = r[15];
-    assign debug_r0   = r[0];
+    assign debug_r0   = rf_view[0];
     assign debug_cpsr = cpsr;
     assign debug_instr = debug_instr_reg;
-    assign debug_r1 = r[1];
-    assign debug_r2 = r[2];
-    assign debug_r12 = r[12];
+    assign debug_r1 = rf_view[1];
+    assign debug_r2 = rf_view[2];
+    assign debug_r12 = rf_view[12];
     // A pending IRQ prevents a new fetch, but must not withdraw one already
     // waiting for memory. DMA can discard that memory-side read and require
     // a retry. Dropping valid would then leave both IRQ entry and the fetch
@@ -761,13 +805,8 @@ module arm7tdmi_core #(
                         (data_cycle ? (TIMED_EXECUTION ? transfer_addr : (data_thumb || data_pre ? alu_result : `GBK_RF_POSTBASE)) :
                         (thumb ? {r[15][31:2], 2'b00} : r[15]));
 `endif
-    wire [31:0] block_user_value=privileged_bank && block_reg_index==13 ? user_sp_bank :
-        privileged_bank && block_reg_index==14 ? user_lr_bank :
-`ifdef GBK_SAVESTATE
-        cpsr[4:0]==5'h11 && block_reg_index>=8 && block_reg_index<=12 ? inactive_read_value : `GBK_RF_BLOCK;
-`else
-        cpsr[4:0]==5'h11 && block_reg_index>=8 && block_reg_index<=12 ? user_high_bank[block_reg_index-8] : `GBK_RF_BLOCK;
-`endif
+    // The Rd port reads the User/System bank during a user-bank transfer.
+    wire [31:0] block_user_value=`GBK_RF_BLOCK;
     wire [31:0] block_store_value=block_writeback && block_reg_index==block_base_reg && block_first_reg!=block_base_reg ?
         block_final_base : block_user_transfer ? block_user_value : `GBK_RF_BLOCK;
     assign bus_wdata  = swap_active ? swap_store : block_cycle ?
@@ -779,15 +818,120 @@ module arm7tdmi_core #(
     // Select the architectural PC value in the register mux itself. A raw
     // sixteen-register read followed by a second PC-selection mux lengthens
     // the measured register -> shifter -> adder -> destination path.
-    function automatic [31:0] read_with_pc(input [3:0] index,input [31:0] pc_value);
-        case(index)
-            0:read_with_pc=r[0];1:read_with_pc=r[1];2:read_with_pc=r[2];3:read_with_pc=r[3];
-            4:read_with_pc=r[4];5:read_with_pc=r[5];6:read_with_pc=r[6];7:read_with_pc=r[7];
-            8:read_with_pc=r[8];9:read_with_pc=r[9];10:read_with_pc=r[10];11:read_with_pc=r[11];
-            12:read_with_pc=r[12];13:read_with_pc=r[13];14:read_with_pc=r[14];
-            default:read_with_pc=pc_value;
+    // Register file read ports. Indices come from registered decode results
+    // (fetched_read_indices, block/load registers) or from the fetched word.
+    // The live-value table is passed in, not read as a global, so simulators
+    // re-evaluate continuous reads when only the table changes.
+    function automatic [31:0] rf_read(input [4:0] physical,input [29:0] written,newest,input [31:0] main_value,aux_value);
+        rf_read=physical>=30 || !written[physical] ? 32'd0 : newest[physical] ? aux_value : main_value;
+    endfunction
+    wire [4:0] rf_rn_physical=physical_from_code(rf_bank,shared_rn_index);
+    wire [4:0] rf_rs_physical=physical_from_code(rf_bank,shared_rs_index);
+    // Memories words 18-33 (banked SP/LR) and 35-44 (inactive R8-R12) read
+    // and write their own slots through the Rd port.
+    function automatic [4:0] state_physical(input [5:0] word);
+        case(word)
+            6'd18:state_physical=5'd18; 6'd19:state_physical=5'd19;
+            6'd20:state_physical=5'd24; 6'd21:state_physical=5'd25;
+            6'd23:state_physical=5'd22; 6'd24:state_physical=5'd23;
+            6'd26:state_physical=5'd28; 6'd27:state_physical=5'd29;
+            6'd29:state_physical=5'd20; 6'd30:state_physical=5'd21;
+            6'd32:state_physical=5'd26; 6'd33:state_physical=5'd27;
+            6'd35,6'd36,6'd37,6'd38,6'd39:state_physical=5'd8+5'(word-6'd35);
+            6'd40,6'd41,6'd42,6'd43,6'd44:state_physical=5'd13+5'(word-6'd40);
+            default:state_physical=5'd31;
         endcase
     endfunction
+    wire state_banked_word=state_physical(state_addr)!=5'd31;
+    wire [4:0] rf_rd_physical=state_register_access && state_banked_word ? state_physical(state_addr) :
+        block_cycle && block_user_transfer ? physical_from_code(3'd0,shared_rd_index) :
+        physical_from_code(rf_bank,shared_rd_index);
+    wire [4:0] fetch_rm_index=decode_rm_index(bus_rdata,thumb,
+`ifdef GBK_CPU_OVERLAP
+        overlap_issue ? overlap_pc[1] :
+`endif
+        r[15][1]);
+    wire [4:0] rf_rm_physical=physical_from_code(rf_bank,fetch_rm_index);
+    wire [31:0] rf_rd_value=rf_read(rf_rd_physical,rf_written,rf_aux_newest,rf_main_rd[rf_rd_physical],rf_aux_rd[rf_rd_physical]);
+    // Live-value bits per logical register of the current mode. A port's
+    // index drives a 15:1 bit select instead of the bank mapping followed by
+    // a 30:1 table lookup; the fetch-time Rm index in particular arrives late
+    // (IWRAM hit -> instruction word).
+    // Registered: updated at the end of every clock from the next bank code
+    // and the next table, so reads see no bank or table logic.
+    reg [14:0] logical_live,logical_aux;
+    function automatic [31:0] rf_port(input [3:0] index,input [14:0] live,aux,input [31:0] main_value,aux_value);
+        rf_port=index==15 || !live[index] ? 32'd0 : aux[index] ? aux_value : main_value;
+    endfunction
+    wire [31:0] rf_rn_value=rf_port(shared_rn_index,logical_live,logical_aux,rf_main_rn[rf_rn_physical],rf_aux_rn[rf_rn_physical]);
+    wire [31:0] rf_rs_value=rf_port(shared_rs_index,logical_live,logical_aux,rf_main_rs[rf_rs_physical],rf_aux_rs[rf_rs_physical]);
+    wire [31:0] rf_rm_value=rf_port(fetch_rm_index[3:0],logical_live,logical_aux,rf_main_rm[rf_rm_physical],rf_aux_rm[rf_rm_physical]);
+    wire [4:0] rf_sp_physical=physical_from_code(rf_bank,4'd13),rf_lr_physical=physical_from_code(rf_bank,4'd14);
+    assign rf_sp_value=rf_port(4'd13,logical_live,logical_aux,rf_main_sp[rf_sp_physical],rf_aux_sp[rf_sp_physical]);
+    assign rf_lr_value=rf_port(4'd14,logical_live,logical_aux,rf_main_lr[rf_lr_physical],rf_aux_lr[rf_lr_physical]);
+`ifdef GBK_SIM
+    // Simulation view of a logical register in the current mode.
+    function automatic [31:0] sim_logical(input [3:0] index);
+        reg [4:0] physical;
+        begin
+            physical=physical_from_code(rf_bank,index);
+            sim_logical=index==15 ? r[15] : rf_read(physical,rf_written,rf_aux_newest,rf_main_rd[physical],rf_aux_rd[physical]);
+        end
+    endfunction
+    function automatic [31:0] sim_physical(input [4:0] physical);
+        sim_physical=rf_read(physical,rf_written,rf_aux_newest,rf_main_rd[physical],rf_aux_rd[physical]);
+    endfunction
+    // Test-bench register pokes: write every read-port copy directly.
+    task automatic sim_poke_physical(input [4:0] physical,input [31:0] value);
+        begin
+            rf_main_rn[physical]=value;rf_main_rs[physical]=value;rf_main_rd[physical]=value;
+            rf_main_rm[physical]=value;rf_main_sp[physical]=value;rf_main_lr[physical]=value;
+            rf_written[physical]=1;rf_aux_newest[physical]=0;
+            sim_refresh_live();
+        end
+    endtask
+    task automatic sim_refresh_live;
+        for(integer i=0;i<15;i=i+1) begin
+            logical_live[i]=rf_written[physical_from_code(rf_bank,4'(i))];
+            logical_aux[i]=rf_aux_newest[physical_from_code(rf_bank,4'(i))];
+        end
+    endtask
+    wire [31:0] sim_bank[0:29];
+    genvar sim_index;
+    generate for(sim_index=0;sim_index<30;sim_index=sim_index+1)begin: sim_bank_view
+        assign sim_bank[sim_index]=rf_read(sim_index,rf_written,rf_aux_newest,rf_main_rd[sim_index],rf_aux_rd[sim_index]);
+    end endgenerate
+    function automatic [31:0] sim_read_with_pc(input [3:0] index,input [31:0] pc_value);
+        sim_read_with_pc=index==15 ? pc_value : sim_logical(index);
+    endfunction
+    // A direct CPSR poke does not bank: the visible R8-R14 window keeps its
+    // values in the new mode, as in the flip-flop file of 0.4.0.
+    task automatic sim_set_cpsr(input [31:0] value);
+        reg [31:0] window[8:14];
+        reg [2:0] new_bank;
+        begin
+            new_bank=bank_code(value[4:0]);
+            for(integer i=8;i<15;i=i+1)window[i]=sim_logical(4'(i));
+            if(new_bank!=rf_bank)for(integer i=8;i<15;i=i+1)
+                if(physical_from_code(new_bank,4'(i))!=physical_from_code(rf_bank,4'(i)) && rf_written[physical_from_code(rf_bank,4'(i))])
+                    sim_poke_physical(physical_from_code(new_bank,4'(i)),window[i]);
+            cpsr=value;rf_bank=new_bank;sim_refresh_live();
+        end
+    endtask
+    // 0.4.0 banked SP/LR registers: the current mode's own were dead
+    // storage (its live SP/LR were r[13]/r[14]).
+    task automatic sim_poke_bank(input [4:0] physical,input [31:0] value);
+        if(physical!=physical_from_code(rf_bank,4'd13) && physical!=physical_from_code(rf_bank,4'd14))
+            sim_poke_physical(physical,value);
+    endtask
+    // The opposite R8-R12 bank of the current mode.
+    task automatic sim_poke_inactive_high(input [2:0] index,input [31:0] value);
+        sim_poke_physical((rf_bank==3'd1 ? 5'd8 : 5'd13)+index,value);
+    endtask
+    task automatic sim_poke(input [3:0] index,input [31:0] value);
+        if(index==15)r[15]=value; else sim_poke_physical(physical_from_code(rf_bank,index),value);
+    endtask
+`endif
     always_comb begin
         instr = instr_reg;
 `ifdef GBK_SAVESTATE
@@ -803,13 +947,13 @@ module arm7tdmi_core #(
         // Putting state address selection on Rn fed it into Thumb multiply
         // and the execution ALU. This preserves four physical read selections.
         if(state_register_access && state_addr<15)shared_rd_index=state_addr[3:0];
-        arm_rn_value=read_with_pc(shared_rn_index,r[15]+(thumb ? 32'd4 : 32'd8));
+        arm_rn_value=shared_rn_index==15 ? r[15]+(thumb ? 32'd4 : 32'd8) : rf_rn_value;
         arm_rm_value=read_rm_with_pc(r[15]+(thumb ? 32'd4 :
             (!instr[25] && instr[4] ? 32'd12 : 32'd8)));
         shared_raw_rn=shared_rn_index==15 ? r[15] : arm_rn_value;
         shared_raw_rm=read_rm_with_pc(r[15]);
-        shared_raw_rs=read_with_pc(shared_rs_index,r[15]);
-        shared_raw_rd=read_with_pc(shared_rd_index,r[15]);
+        shared_raw_rs=shared_rs_index==15 ? r[15] : rf_rs_value;
+        shared_raw_rd=shared_rd_index==15 && !(state_register_access && state_banked_word) ? r[15] : rf_rd_value;
 `else
         arm_rn_value = read_with_pc(instr[19:16],r[15]+32'd8);
         arm_rm_value = read_with_pc(instr[3:0],r[15]+32'd8);
@@ -1091,7 +1235,7 @@ module arm7tdmi_core #(
                 alu_result = `GBK_RF_THUMB_RS +
                              {26'b0, thumb_instr[10:6], 1'b0};
             end else if (thumb_instr[15:12] == 4'b1001) begin
-                alu_result = r[13] + {22'b0, thumb_instr[7:0], 2'b00};
+                alu_result = rf_sp_value + {22'b0, thumb_instr[7:0], 2'b00};
             end else if (thumb_instr[15:11] == 5'b01001) begin
                 // Thumb PC-relative literals use the address of the current
                 // instruction plus four, then word-align the base.
@@ -1210,11 +1354,13 @@ module arm7tdmi_core #(
     end
 
     always_ff @(posedge clk) begin
+        rf_bank_next=rf_bank;
         high_switch_enable=0;high_switch_fiq=0;high_new_mode=0;
         bank_save_enable=0;bank_save_sp=0;bank_save_lr=0;
         bank_restore_enable=0;bank_restore_mode=0;bank_restore_lr=0;bank_same_sp=0;bank_same_lr=0;
         high_shadow_enable=0;high_shadow_fiq=0;high_shadow_index=0;high_shadow_data=0;
         main_write_enable=0;aux_write_enable=0;
+        main_write_physical=5'd31;aux_write_physical=5'd31;
 `ifdef GBK_SAVESTATE
         // Disabled write ports have no destination or payload. Do not force
         // either to zero through the late bus-ready/commit condition before
@@ -1228,11 +1374,8 @@ module arm7tdmi_core #(
             transfer_addr <= 0;
             swap_active<=0;swap_write_phase<=0;swap_store<=0;swap_result<=0;
             transfer_writeback <= 0;
-            r[0] <= 0; r[1] <= 0; r[2] <= 0; r[3] <= 0;
-            r[4] <= 0; r[5] <= 0; r[6] <= 0; r[7] <= 0;
-            r[8] <= 0; r[9] <= 0; r[10] <= 0; r[11] <= 0;
-            r[12] <= 0; r[13] <= 0; r[14] <= 0; r[15] <= RESET_PC;
-            cpsr <= 32'h000000D3;
+            r[15] <= RESET_PC;
+            cpsr <= 32'h000000D3;rf_bank_next=3'd3;
             thumb <= 1'b0;
             data_cycle <= 1'b0;
             exec_pending <= 1'b0;
@@ -1327,7 +1470,7 @@ module arm7tdmi_core #(
             und_sp_bank<=0;und_lr_bank<=0;und_spsr<=0;
             fiq_sp_bank<=0;fiq_lr_bank<=0;fiq_spsr<=0;abt_sp_bank<=0;abt_lr_bank<=0;abt_spsr<=0;
 `ifdef GBK_SAVESTATE
-            for(integer n=0;n<5;n=n+1)inactive_high_bank[n]<=0;
+            restore_window_pending<=0;restore_flush<=0;
 `else
             for(integer n=0;n<5;n=n+1)begin user_high_bank[n]<=0;fiq_high_bank[n]<=0;end
 `endif
@@ -1339,61 +1482,46 @@ module arm7tdmi_core #(
             // is outstanding. The image validator must authorize restore first.
             // Feed restores through the existing destination mux/write enables.
             // A second general-register write network wastes logic and routing.
-            if(state_write && state_valid && state_addr<15)write_main(state_addr[3:0],state_wdata);
-            else if(state_write && state_valid) case(state_addr)
+            // R0-R7 do not depend on the mode. R8-R14 wait in restore_window
+            // until CPSR (word 16) is restored, then go to that mode's slots.
+            if(state_write && state_valid && state_addr<8)write_main_physical(5'(state_addr),state_wdata);
+            else if(state_write && state_valid && state_addr<15)begin
+                restore_window[state_addr-6'd8]<=state_wdata;restore_window_pending[state_addr-6'd8]<=1;
+            end else if(state_write && state_valid) case(state_addr)
                 6'd15:r[15]<=state_wdata;
-                6'd16:cpsr<=state_wdata;
+                6'd16:begin cpsr<=state_wdata;rf_bank_next=bank_code(state_wdata[4:0]);restore_flush<=1; end
                 6'd17:begin thumb<=state_wdata[0];irq_pending<=state_wdata[1];end
-`ifndef GBK_STATE_SERIAL
-                6'd18:user_sp_bank<=state_wdata;
-                6'd19:user_lr_bank<=state_wdata;
-                6'd20:svc_sp_bank<=state_wdata;
-                6'd21:svc_lr_bank<=state_wdata;
-`endif
                 6'd22:svc_spsr<=state_wdata;
-`ifndef GBK_STATE_SERIAL
-                6'd23:irq_sp_bank<=state_wdata;
-                6'd24:irq_lr_bank<=state_wdata;
-`endif
                 6'd25:irq_spsr<=state_wdata;
-`ifndef GBK_STATE_SERIAL
-                6'd26:und_sp_bank<=state_wdata;
-                6'd27:und_lr_bank<=state_wdata;
-`endif
                 6'd28:und_spsr<=state_wdata;
-`ifndef GBK_STATE_SERIAL
-                6'd29:fiq_sp_bank<=state_wdata;
-                6'd30:fiq_lr_bank<=state_wdata;
-`endif
                 6'd31:fiq_spsr<=state_wdata;
-`ifndef GBK_STATE_SERIAL
-                6'd32:abt_sp_bank<=state_wdata;
-                6'd33:abt_lr_bank<=state_wdata;
-`endif
                 6'd34:abt_spsr<=state_wdata;
-                // Reuse the existing bank-shadow write selector/data bus.
-                // Describing ten independent writes creates another wide mux.
-                6'd35,6'd36,6'd37,6'd38,6'd39:write_high_shadow(1'b0,3'(state_addr-35),state_wdata);
-                6'd40,6'd41,6'd42,6'd43,6'd44:write_high_shadow(1'b1,3'(state_addr-40),state_wdata);
+`ifndef GBK_STATE_SERIAL
+                // The current mode's SP/LR came from words 13/14.
+                6'd18,6'd19,6'd20,6'd21,6'd23,6'd24,6'd26,6'd27,6'd29,6'd30,6'd32,6'd33:
+                    if(rf_rd_physical!=rf_sp_physical && rf_rd_physical!=rf_lr_physical)
+                        write_main_physical(rf_rd_physical,state_wdata);
+`endif
+                // Only the inactive R8-R12 bank is restored from 35-44.
+                6'd35,6'd36,6'd37,6'd38,6'd39:if(cpsr[4:0]==5'h11)write_main_physical(rf_rd_physical,state_wdata);
+                6'd40,6'd41,6'd42,6'd43,6'd44:if(cpsr[4:0]!=5'h11)write_main_physical(rf_rd_physical,state_wdata);
                 default:begin end
             endcase
 `ifdef GBK_STATE_SERIAL
-            if(state_shift && state_valid)case(state_addr)
-                6'd18:user_sp_bank<={state_in,user_sp_bank[31:1]};
-                6'd19:user_lr_bank<={state_in,user_lr_bank[31:1]};
-                6'd20:svc_sp_bank<={state_in,svc_sp_bank[31:1]};
-                6'd21:svc_lr_bank<={state_in,svc_lr_bank[31:1]};
-                6'd23:irq_sp_bank<={state_in,irq_sp_bank[31:1]};
-                6'd24:irq_lr_bank<={state_in,irq_lr_bank[31:1]};
-                6'd26:und_sp_bank<={state_in,und_sp_bank[31:1]};
-                6'd27:und_lr_bank<={state_in,und_lr_bank[31:1]};
-                6'd29:fiq_sp_bank<={state_in,fiq_sp_bank[31:1]};
-                6'd30:fiq_lr_bank<={state_in,fiq_lr_bank[31:1]};
-                6'd32:abt_sp_bank<={state_in,abt_sp_bank[31:1]};
-                6'd33:abt_lr_bank<={state_in,abt_lr_bank[31:1]};
-                default:begin end
-            endcase
+            // Banked SP/LR rings rotate their slot one bit per shift. A
+            // restore leaves the current mode's slots to words 13/14.
+            if(state_shift && state_valid && state_banked_word && state_addr<6'd34 &&
+               !(state_restore && (rf_rd_physical==rf_sp_physical || rf_rd_physical==rf_lr_physical)))
+                write_main_physical(rf_rd_physical,{state_in,rf_rd_value[31:1]});
 `endif
+            // Move restored R8-R14 into the restored mode, one per clock.
+            if(restore_flushing)begin
+                for(integer k=6;k>=0;k=k-1)if(restore_window_pending[k])begin
+                    write_main_physical(physical_from_code(rf_bank,4'(8+k)),restore_window[k]);
+                end
+                for(integer k=0;k<7;k=k+1)if(restore_window_pending[k] &&
+                    (restore_window_pending&((7'd1<<k)-7'd1))==0)restore_window_pending[k]<=0;
+            end else if(restore_flush)restore_flush<=0;
 `endif
         end else if(!halted) begin
             if(exec_pending) begin
@@ -1408,15 +1536,15 @@ module arm7tdmi_core #(
             if (exec_pending && thumb && r[15] == 32'h00001e9c)
                 debug_bios_sound_state <= {
                     debug_bios_sound_state[159:128] + 32'd1,
-                    r[13], r[8], r[6], r[1]};
+                    rf_sp_value, rf_view[8], rf_view[6], rf_view[1]};
             if (exec_pending) begin
                 debug_execution_state <= {r[15],
                     thumb ? {16'b0, thumb_instr} : instr_reg,
-                    cpsr, r[0], r[1], r[2]};
+                    cpsr, rf_view[0], rf_view[1], rf_view[2]};
                 last_exec_seen <= 1'b1;
                 last_exec_pc <= r[15];
                 last_exec_instr <= thumb ? {16'b0, thumb_instr} : instr_reg;
-                last_exec_lr <= r[14];
+                last_exec_lr <= rf_lr_value;
                 last_exec_cpsr <= cpsr;
                 if(r[15][31:24]>=8'h08 && r[15][31:24]<=8'h0d) restart_cart_seen <= 1;
             end
@@ -1497,14 +1625,14 @@ module arm7tdmi_core #(
                     debug_first_irq_progress[0] <= 1'b1;
                     if (!first_irq_vector_seen) begin
                         first_irq_vector_seen <= 1'b1;
-                        debug_first_irq_vector_lr <= r[14];
+                        debug_first_irq_vector_lr <= rf_lr_value;
                     end
                 end
                 if (r[15] == 32'h00000128) begin
                     debug_first_irq_progress[1] <= 1'b1;
                     if (!first_irq_prologue_seen) begin
                         first_irq_prologue_seen <= 1'b1;
-                        debug_first_irq_prologue_lr <= r[14];
+                        debug_first_irq_prologue_lr <= rf_lr_value;
                     end
                 end
                 if (r[15] == 32'h00000134) begin
@@ -1575,18 +1703,17 @@ module arm7tdmi_core #(
             if (debug_irq_counts[31:16] != 16'hffff)
                 debug_irq_counts[31:16] <= debug_irq_counts[31:16] + 1'b1;
             irq_spsr <= cpsr;
-            save_bank(r[13],r[14]);
-            restore_bank(5'h12,r[13],r[14],1'b0);
+            save_bank(rf_sp_value,rf_lr_value);
+            restore_bank(5'h12,rf_sp_value,rf_lr_value,1'b0);
             // SUBS PC,LR,#4 must resume at the interrupted next instruction
             // in either state.  r[15] already names that next instruction.
-            switch_high_regs(5'h12); irq_lr_bank <= r[15] + 4;
-            r[14] <= r[15] + 4;
+            switch_high_regs(5'h12); write_main_physical(5'd23,r[15] + 4);
             if (!first_irq_entry_seen) begin
                 first_irq_entry_seen <= 1'b1;
                 debug_first_irq_entry_lr <= r[15] + 4;
             end
             r[15] <= 32'h00000018;
-            cpsr[4:0] <= 5'h12;
+            cpsr[4:0] <= 5'h12;rf_bank_next=3'd2;
             cpsr[5] <= 1'b0;
             cpsr[7] <= 1'b1;
             thumb <= 1'b0;
@@ -1607,8 +1734,9 @@ module arm7tdmi_core #(
             if (block_remaining == (16'b1 << block_reg_index)) begin
                 block_cycle <= 1'b0;
                 if(block_restore_psr)begin
-                    return_exception(bus_rdata,block_writeback && block_base_reg==13 ? block_final_base : r[13],
-                        block_writeback && block_base_reg==14 ? block_final_base : r[14]);
+                    return_exception(bus_rdata,rf_sp_value,rf_lr_value);
+                    if(block_writeback && block_base_reg>=13)
+                        write_aux_physical(physical_from_code(rf_bank,block_base_reg),block_final_base);
                     if(block_writeback && block_base_reg<13)begin
                         if(block_base_reg>=8 && ((cpsr[4:0]==5'h11)!=(current_spsr[4:0]==5'h11)))begin
                             if(cpsr[4:0]==5'h11)write_high_shadow(1'b1,3'(block_base_reg-8),block_final_base);
@@ -1665,7 +1793,7 @@ module arm7tdmi_core #(
                 instr_reg <= bus_rdata;
 `ifdef GBK_SAVESTATE
                 fetched_read_indices<=decode_read_indices(bus_rdata,thumb,r[15][1]);
-                fetched_rm_value<=read_with_pc(decode_rm_index(bus_rdata,thumb,r[15][1]),32'd0);
+                fetched_rm_value<=rf_rm_value;
                 fetched_rm_pc<=decode_rm_index(bus_rdata,thumb,r[15][1])==15;
 `endif
                 exec_pending <= 1'b1;
@@ -1702,14 +1830,14 @@ module arm7tdmi_core #(
                 block_first_reg<=first_reg(thumb_block_list==0 ? 16'h8000 : thumb_block_list);
                 block_count <= count_regs(thumb_block_list);
                 block_reg_index <= first_reg(thumb_block_list==0 ? 16'h8000 : thumb_block_list);
-                block_base <= r[13];
+                block_base <= rf_sp_value;
                 block_base_reg <= 4'd13;
                 block_final_base <= thumb_instr[11]
-                    ? r[13] + (count_regs(thumb_block_list) * 4)
-                    : r[13] - (count_regs(thumb_block_list) * 4);
+                    ? rf_sp_value + (count_regs(thumb_block_list) * 4)
+                    : rf_sp_value - (count_regs(thumb_block_list) * 4);
                 block_addr <= thumb_instr[11]
-                    ? r[13]
-                    : r[13] - (count_regs(thumb_block_list) * 4);
+                    ? rf_sp_value
+                    : rf_sp_value - (count_regs(thumb_block_list) * 4);
             end else if (thumb_instr[15:12] == 4'b0101 ||
                 thumb_instr[15:13] == 3'b011 ||
                 thumb_instr[15:12] == 4'b1000 ||
@@ -1914,23 +2042,22 @@ module arm7tdmi_core #(
                     {22'b0, thumb_instr[7:0], 2'b00});
             end else if (thumb_instr[15:11] == 5'b10101) begin
                 // ADD Rd,SP,#imm8*4.
-                write_main(thumb_instr[10:8],r[13] +
+                write_main(thumb_instr[10:8],rf_sp_value +
                     {22'b0, thumb_instr[7:0], 2'b00});
             end else if (thumb_instr[15:7] == 9'b101100000) begin
                 // ADD SP,#imm7*4.
-                r[13] <= r[13] + {23'b0, thumb_instr[6:0], 2'b00};
+                write_main(4'd13,rf_sp_value + {23'b0, thumb_instr[6:0], 2'b00});
             end else if (thumb_instr[15:7] == 9'b101100001) begin
                 // SUB SP,#imm7*4.
-                r[13] <= r[13] - {23'b0, thumb_instr[6:0], 2'b00};
+                write_main(4'd13,rf_sp_value - {23'b0, thumb_instr[6:0], 2'b00});
             end else if (thumb_instr[15:8] == 8'hDF) begin
                 // Thumb SWI enters the ARM SVC vector at 00000008.
                 svc_spsr <= cpsr;
-                save_bank(r[13],r[14]);
-                restore_bank(5'h13,r[13],r[14],1'b0);
-                switch_high_regs(5'h13); svc_lr_bank <= r[15] + 2;
-                r[14] <= r[15] + 2;
+                save_bank(rf_sp_value,rf_lr_value);
+                restore_bank(5'h13,rf_sp_value,rf_lr_value,1'b0);
+                switch_high_regs(5'h13); write_main_physical(5'd25,r[15] + 2);
                 r[15] <= 32'h00000008;
-                cpsr[4:0] <= 5'h13;
+                cpsr[4:0] <= 5'h13;rf_bank_next=3'd3;
                 cpsr[5] <= 1'b0;
                 cpsr[7] <= 1'b1;
                 thumb <= 1'b0;
@@ -1940,12 +2067,12 @@ module arm7tdmi_core #(
             end else if (thumb_instr[15:11] == 5'b11110) begin
                 // BL's first half writes the architectural LR. IRQ entry
                 // banks it, so a callback's BL cannot destroy this target.
-                r[14] <= r[15] + 4 + {{9{thumb_instr[10]}}, thumb_instr[10:0], 12'b0};
+                write_main(4'd14,r[15] + 4 + {{9{thumb_instr[10]}}, thumb_instr[10:0], 12'b0});
                 r[15] <= r[15] + 2;
             end else if (thumb_instr[15:11] == 5'b11111) begin
                 // Second half completes the target and writes the return LR.
-                r[14] <= (r[15] + 2) | 32'b1;
-                r[15] <= r[14] + {thumb_instr[10:0], 1'b0};
+                write_main(4'd14,(r[15] + 2) | 32'b1);
+                r[15] <= rf_lr_value + {thumb_instr[10:0], 1'b0};
             end else if (thumb_instr[15:12] == 4'b1101 && thumb_instr[11:8] != 4'hF) begin
                 if (condition_pass(thumb_instr[11:8], cpsr))
                     r[15] <= r[15] + 4 + {{23{thumb_instr[7]}}, thumb_instr[7:0], 1'b0};
@@ -1958,16 +2085,15 @@ module arm7tdmi_core #(
                     take_undefined();
                 end else if(privileged_bank && instr[27:26]==0 && instr[20] && rd==15 &&
                     (instr[25] || !instr[4] || !instr[7]) && (instr[24:21]<8 || instr[24:21]>11))begin
-                    return_exception(alu_result,r[13],r[14]);
+                    return_exception(alu_result,rf_sp_value,rf_lr_value);
                 end else if (instr[27:24] == 4'b1111) begin
                     // ARM SWI enters SVC mode and vectors through 00000008.
                     svc_spsr <= cpsr;
-                    save_bank(r[13],r[14]);
-                    restore_bank(5'h13,r[13],r[14],1'b0);
-                    switch_high_regs(5'h13); svc_lr_bank <= r[15] + 4;
-                    r[14] <= r[15] + 4;
+                    save_bank(rf_sp_value,rf_lr_value);
+                    restore_bank(5'h13,rf_sp_value,rf_lr_value,1'b0);
+                    switch_high_regs(5'h13); write_main_physical(5'd25,r[15] + 4);
                     r[15] <= 32'h00000008;
-                    cpsr[4:0] <= 5'h13;
+                    cpsr[4:0] <= 5'h13;rf_bank_next=3'd3;
                     cpsr[5] <= 1'b0;
                     cpsr[7] <= 1'b1;
                     thumb <= 1'b0;
@@ -1994,11 +2120,11 @@ module arm7tdmi_core #(
                         cpsr[31:28] <= `GBK_RF_RAW_RM[31:28];
                     if (instr[16] && cpsr[4:0]!=5'h10) begin
                         if (`GBK_RF_RAW_RM[4:0] != cpsr[4:0]) begin
-                            save_bank(r[13],r[14]);
-                            restore_bank(`GBK_RF_RAW_RM[4:0],r[13],r[14],1'b1);
+                            save_bank(rf_sp_value,rf_lr_value);
+                            restore_bank(`GBK_RF_RAW_RM[4:0],rf_sp_value,rf_lr_value,1'b1);
                     switch_high_regs(`GBK_RF_RAW_RM[4:0]);
                         end
-                        cpsr[7:0] <= `GBK_RF_RAW_RM[7:0];
+                        cpsr[7:0] <= `GBK_RF_RAW_RM[7:0];rf_bank_next=bank_code(`GBK_RF_RAW_RM[4:0]);
                         thumb <= `GBK_RF_RAW_RM[5];
                     end
                     end
@@ -2021,11 +2147,11 @@ module arm7tdmi_core #(
                         cpsr[31:28] <= msr_immediate[31:28];
                     if (instr[16] && cpsr[4:0]!=5'h10) begin
                         if (msr_immediate[4:0] != cpsr[4:0]) begin
-                            save_bank(r[13],r[14]);
-                            restore_bank(msr_immediate[4:0],r[13],r[14],1'b1);
+                            save_bank(rf_sp_value,rf_lr_value);
+                            restore_bank(msr_immediate[4:0],rf_sp_value,rf_lr_value,1'b1);
                     switch_high_regs(msr_immediate[4:0]);
                         end
-                        cpsr[7:0] <= msr_immediate[7:0];
+                        cpsr[7:0] <= msr_immediate[7:0];rf_bank_next=bank_code(msr_immediate[4:0]);
                         thumb <= msr_immediate[5];
                     end
                     end
@@ -2127,7 +2253,7 @@ module arm7tdmi_core #(
                     data_writeback <= !instr[24] || instr[21];
                     data_base_reg <= instr[19:16];
                 end else if (instr[27:25] == 3'b101) begin
-                    if (instr[24]) r[14] <= r[15] + 4;
+                    if (instr[24]) write_main(4'd14,r[15] + 4);
                     r[15] <= r[15] + 8 + {{6{instr[23]}}, instr[23:0], 2'b00};
                 end else begin
                     r[15] <= r[15] + 4;
@@ -2145,76 +2271,40 @@ module arm7tdmi_core #(
             if(bus_ready)begin
                 instr_reg<=bus_rdata;
                 fetched_read_indices<=decode_read_indices(bus_rdata,thumb,overlap_pc[1]);
-                fetched_rm_value<=main_write_enable &&
-                    main_write_index==decode_rm_index(bus_rdata,thumb,overlap_pc[1]) ?
-                    main_write_data : read_with_pc(decode_rm_index(bus_rdata,thumb,overlap_pc[1]),32'd0);
+                // Logical-index forwarding, as in 0.4.0: the retiring
+                // instruction's main write uses the same bank code.
+                fetched_rm_value<=main_write_enable && main_write_index==fetch_rm_index &&
+                    fetch_rm_index!=15 ? main_write_data : rf_rm_value;
                 fetched_rm_pc<=decode_rm_index(bus_rdata,thumb,overlap_pc[1])==15;
                 exec_pending<=1;
                 instr_fetch_pending<=0;
             end else instr_fetch_pending<=1;
         end
 `endif
-        if(bank_save_enable)case(cpsr[4:0])
-            5'h11:begin fiq_sp_bank<=bank_save_sp;fiq_lr_bank<=bank_save_lr;end
-            5'h12:begin irq_sp_bank<=bank_save_sp;irq_lr_bank<=bank_save_lr;end
-            5'h13:begin svc_sp_bank<=bank_save_sp;svc_lr_bank<=bank_save_lr;end
-            5'h17:begin abt_sp_bank<=bank_save_sp;abt_lr_bank<=bank_save_lr;end
-            5'h1b:begin und_sp_bank<=bank_save_sp;und_lr_bank<=bank_save_lr;end
-            default:begin user_sp_bank<=bank_save_sp;user_lr_bank<=bank_save_lr;end
-        endcase
-        if(bank_restore_enable)begin
-            if(bank_restore_mode==cpsr[4:0])begin
-                r[13]<=bank_same_sp;if(bank_restore_lr)r[14]<=bank_same_lr;
-            end else case(bank_restore_mode)
-                5'h11:begin r[13]<=fiq_sp_bank;if(bank_restore_lr)r[14]<=fiq_lr_bank;end
-                5'h12:begin r[13]<=irq_sp_bank;if(bank_restore_lr)r[14]<=irq_lr_bank;end
-                5'h13:begin r[13]<=svc_sp_bank;if(bank_restore_lr)r[14]<=svc_lr_bank;end
-                5'h17:begin r[13]<=abt_sp_bank;if(bank_restore_lr)r[14]<=abt_lr_bank;end
-                5'h1b:begin r[13]<=und_sp_bank;if(bank_restore_lr)r[14]<=und_lr_bank;end
-                default:begin r[13]<=user_sp_bank;if(bank_restore_lr)r[14]<=user_lr_bank;end
-            endcase
+        // Register file writes: every read-port copy takes the same write.
+        // Aux wins over main on the same register, as before.
+        written_next=rf_written;newest_next=rf_aux_newest;
+        if(!reset) begin
+            if(main_write_enable && main_write_physical<30 &&
+               !(aux_write_enable && aux_write_physical==main_write_physical)) begin
+                rf_main_rn[main_write_physical]<=main_write_data;rf_main_rs[main_write_physical]<=main_write_data;
+                rf_main_rd[main_write_physical]<=main_write_data;rf_main_rm[main_write_physical]<=main_write_data;
+                rf_main_sp[main_write_physical]<=main_write_data;rf_main_lr[main_write_physical]<=main_write_data;
+                written_next[main_write_physical]=1;newest_next[main_write_physical]=0;
+            end
+            if(aux_write_enable && aux_write_physical<30) begin
+                rf_aux_rn[aux_write_physical]<=aux_write_data;rf_aux_rs[aux_write_physical]<=aux_write_data;
+                rf_aux_rd[aux_write_physical]<=aux_write_data;rf_aux_rm[aux_write_physical]<=aux_write_data;
+                rf_aux_sp[aux_write_physical]<=aux_write_data;rf_aux_lr[aux_write_physical]<=aux_write_data;
+                written_next[aux_write_physical]=1;newest_next[aux_write_physical]=1;
+            end
+        end else begin
+            written_next=0;newest_next=0;
         end
-        // On exception entry the new link supersedes saving the outgoing
-        // same-mode LR. Retain exactly the original entry link expressions.
-        if(high_switch_enable && !bank_restore_lr)case(high_new_mode)
-            5'h12:irq_lr_bank<=r[15]+4;
-            5'h13:svc_lr_bank<=r[15]+(thumb ? 2 : 4);
-            5'h1b:und_lr_bank<=r[15]+(thumb ? 2 : 4);
-            default:begin end
-        endcase
-        for(integer bank_index=0;bank_index<5;bank_index=bank_index+1)begin
-`ifdef GBK_SAVESTATE
-            if(high_switch_enable && ((cpsr[4:0]==5'h11)!=high_switch_fiq))begin
-                inactive_high_bank[bank_index]<=r[8+bank_index];
-                r[8+bank_index]<=inactive_high_bank[bank_index];
-            end
-            if(high_shadow_enable && high_shadow_index==bank_index)begin
-                // Exception-return writeback belongs to the outgoing bank.
-                // Once swapped, that bank is the inactive shadow. Ordinary
-                // user-bank transfers in FIQ also target the inactive bank.
-                // A shadow for the resulting active bank is redundant. Its
-                // live values are written through write_main/write_aux, and
-                // replace that shadow before any future mode switch uses it.
-                if(high_shadow_fiq!=(high_switch_enable ? high_switch_fiq : (cpsr[4:0]==5'h11)))
-                    inactive_high_bank[bank_index]<=high_shadow_data;
-            end
-`else
-            if(high_switch_enable)begin
-                if(cpsr[4:0]==5'h11 && !high_switch_fiq)begin
-                    fiq_high_bank[bank_index]<=r[8+bank_index];r[8+bank_index]<=user_high_bank[bank_index];
-                end else if(cpsr[4:0]!=5'h11 && high_switch_fiq)begin
-                    user_high_bank[bank_index]<=r[8+bank_index];r[8+bank_index]<=fiq_high_bank[bank_index];
-                end
-            end
-            if(high_shadow_enable && high_shadow_index==bank_index)begin
-                if(high_shadow_fiq)fiq_high_bank[bank_index]<=high_shadow_data;
-                else user_high_bank[bank_index]<=high_shadow_data;
-            end
-`endif
-        end
-        for(integer write_index=0;write_index<15;write_index=write_index+1)begin
-            if(main_write_enable && main_write_index==write_index)r[write_index]<=main_write_data;
-            if(aux_write_enable && aux_write_index==write_index)r[write_index]<=aux_write_data;
+        rf_written<=written_next;rf_aux_newest<=newest_next;rf_bank<=rf_bank_next;
+        for(integer i=0;i<15;i=i+1) begin
+            logical_live[i]<=written_next[physical_from_code(rf_bank_next,4'(i))];
+            logical_aux[i]<=newest_next[physical_from_code(rf_bank_next,4'(i))];
         end
     end
 endmodule

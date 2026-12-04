@@ -6,6 +6,12 @@
 // clock the bus outputs, the scheduler timing outputs, CPSR and the logical
 // register view r[0..15] must match exactly. Each run restarts the cores
 // several times with fresh memory contents for coverage.
+//
+// Reference: scripts/make-differential-reference.py ref.sv (0.4.0 plus its
+// System->User MSR banking fix). Use many short runs (RUNS=200 CLOCKS=5000):
+// a long run tends to settle into one loop in one mode. -DDIFF_TRACE prints
+// the last 64 clocks before the first mismatch (DIFF_TRACE_FROM=n also prints
+// every clock from n).
 module arm7tdmi_differential_tb #(parameter integer SEED=1, parameter integer CLOCKS=200000,
     parameter integer RUNS=8, parameter bit TIMED=1);
     reg clk=0,reset=1;
@@ -32,7 +38,7 @@ module arm7tdmi_differential_tb #(parameter integer SEED=1, parameter integer CL
             // Exception vectors return to the interrupted code: MOVS PC,LR
             // for undefined/SWI/aborts, SUBS PC,LR,#4 for IRQ and FIQ.
             if(word_address<8) begin
-                gen=word_address==0 ? 32'hea000006 : word_address>=6 ? 32'he25ef004 : 32'he1b0f00e;
+                gen=word_address==0 ? 32'hea000006 : word_address==1 ? 32'hea000005 : word_address>=6 ? 32'he25ef004 : 32'he1b0f00e;
             end else begin
             cond=h[27:25]==0 ? h[31:28] : 4'he;
             case(g[8:0] % 16)
@@ -105,6 +111,7 @@ module arm7tdmi_differential_tb #(parameter integer SEED=1, parameter integer CL
         .bus_addr(dut_addr),.bus_wdata(dut_wdata),.bus_rdata(dut_rdata),.bus_ready(ready_gate),.irq);
 
     integer errors=0,clocks=0,executed=0,thumb_clocks=0,irq_entries=0,writes=0,modes_seen=0;
+    integer usr_clocks=0,fiq_clocks=0,irq_clocks=0,svc_clocks=0,abt_clocks=0,und_clocks=0,sys_clocks=0;
     reg [31:0] mode_mask=0;
     always @(posedge clk) if(!reset) begin
         if(ref_valid && ready_gate && ref_write) begin
@@ -116,6 +123,11 @@ module arm7tdmi_differential_tb #(parameter integer SEED=1, parameter integer CL
             dut_tag[dut_addr[17:2]]<=dut_addr[31:2];dut_held[dut_addr[17:2]]<=1;
         end
     end
+`ifdef DIFF_TRACE
+    reg [31:0] trace_pc[0:63],trace_instr[0:63],trace_cpsr[0:63],trace_ref14[0:63],trace_dut14[0:63],trace_ref13[0:63],trace_dut13[0:63],trace_addr[0:63];
+    reg [31:0] trace_wdata[0:63],trace_dwdata[0:63];
+    reg trace_exec[0:63]; reg [2:0] trace_bus[0:63]; integer trace_head=0;
+`endif
     task automatic compare;
         reg bad;
         begin
@@ -126,7 +138,27 @@ module arm7tdmi_differential_tb #(parameter integer SEED=1, parameter integer CL
             if({ref_code,ref_thumb,ref_exec,ref_irq_t,ref_internal,ref_refill}!==
                {dut_code,dut_thumb,dut_exec,dut_irq_t,dut_internal,dut_refill}) bad=1;
             if(ref_cpu.cpsr!==dut.cpsr) bad=1;
-            for(integer i=0;i<16;i=i+1) if(ref_cpu.r[i]!==dut.r[i]) bad=1;
+            // Registers are unpredictable once an invalid mode is entered.
+            if(valid_mode(ref_cpu.cpsr[4:0])) for(integer i=0;i<16;i=i+1) if(ref_cpu.r[i]!==dut.sim_logical(i)) bad=1;
+`ifdef DIFF_TRACE
+            trace_pc[trace_head]=ref_cpu.r[15]; trace_instr[trace_head]=ref_cpu.instr_reg;
+            trace_cpsr[trace_head]=ref_cpu.cpsr; trace_exec[trace_head]=ref_exec;
+            trace_ref14[trace_head]=ref_cpu.r[14]; trace_dut14[trace_head]=dut.sim_logical(14);
+            trace_ref13[trace_head]=ref_cpu.r[13]; trace_dut13[trace_head]=dut.sim_logical(13);
+            trace_bus[trace_head]={ref_valid,ref_write,ready_gate}; trace_addr[trace_head]=ref_addr;
+            trace_wdata[trace_head]=ref_wdata; trace_dwdata[trace_head]=dut_wdata;
+            trace_head=(trace_head+1)%64;
+            if(clocks>=`DIFF_TRACE_FROM && errors==0)
+                $display("C%0d pc=%h ex=%b bus=%b fetch=%b ov=%b mw=%b/%0d/%h aw=%b/%0d/%h frm=%h r6: rm %h/%h rd %h/%h newest=%b",clocks,ref_cpu.r[15],ref_exec,
+                    {ref_valid,ref_write,ready_gate},dut.instr_fetch_pending,dut.overlap_issue,dut.main_write_enable,dut.main_write_physical,dut.main_write_data,
+                    dut.aux_write_enable,dut.aux_write_physical,dut.aux_write_data,dut.fetched_rm_value,
+                    dut.rf_main_rm[6],dut.rf_aux_rm[6],dut.rf_main_rd[6],dut.rf_aux_rd[6],dut.rf_aux_newest[6]);
+            if(bad && errors==0) for(integer k=0;k<64;k=k+1) begin
+                integer j; j=(trace_head+k)%64;
+                $display("T-%0d pc=%h instr=%h cpsr=%h exec=%b bus=%b addr=%h wd %h/%h r13 %h/%h r14 %h/%h",64-k,trace_pc[j],trace_instr[j],
+                    trace_cpsr[j],trace_exec[j],trace_bus[j],trace_addr[j],trace_wdata[j],trace_dwdata[j],trace_ref13[j],trace_dut13[j],trace_ref14[j],trace_dut14[j]);
+            end
+`endif
             if(bad) begin
                 errors=errors+1;
                 if(errors<=4) begin
@@ -134,19 +166,25 @@ module arm7tdmi_differential_tb #(parameter integer SEED=1, parameter integer CL
                         clocks,ref_valid,ref_write,ref_size,ref_addr,ref_wdata,ref_cpu.cpsr,ref_cpu.r[15],ref_exec);
                     $display("                 dut valid=%b w=%b size=%0d addr=%h wdata=%h cpsr=%h pc=%h exec=%b",
                         dut_valid,dut_write,dut_size,dut_addr,dut_wdata,dut.cpsr,dut.r[15],dut_exec);
-                    for(integer i=0;i<15;i=i+1) if(ref_cpu.r[i]!==dut.r[i])
-                        $display("                 r%0d ref=%h dut=%h",i,ref_cpu.r[i],dut.r[i]);
+                    for(integer i=0;i<15;i=i+1) if(ref_cpu.r[i]!==dut.sim_logical(i))
+                        $display("                 r%0d ref=%h dut=%h",i,ref_cpu.r[i],dut.sim_logical(i));
                 end
             end
         end
     endtask
     integer seed=SEED;
+    integer invalid_exits=0;
+    function automatic valid_mode(input [4:0] mode);
+        valid_mode=mode==5'h10 || mode==5'h11 || mode==5'h12 || mode==5'h13 || mode==5'h17 || mode==5'h1b || mode==5'h1f;
+    endfunction
     initial begin
         for(integer run=0;run<RUNS;run=run+1) begin
             reset=1; salt=$urandom(seed);
             for(integer i=0;i<65536;i=i+1) begin ref_held[i]=0; dut_held[i]=0; end
             repeat(3) @(posedge clk); #1 reset=0;
-            for(integer c=0;c<CLOCKS;c=c+1) begin
+            // Invalid processor modes are unpredictable (the old core banks
+            // them as a stale User window); a run ends when one is entered.
+            for(integer c=0;c<CLOCKS && valid_mode(ref_cpu.cpsr[4:0]);c=c+1) begin
                 @(negedge clk);
                 // Identical stimulus to both cores: wait states, IRQ level and,
                 // in timed mode, the scheduler's execution enable.
@@ -157,14 +195,22 @@ module arm7tdmi_differential_tb #(parameter integer SEED=1, parameter integer CL
                 clocks=clocks+1;
                 if(ref_exec) executed=executed+1;
                 if(ref_cpu.thumb) thumb_clocks=thumb_clocks+1;
+                case(ref_cpu.cpsr[4:0])
+                    5'h10:usr_clocks=usr_clocks+1; 5'h11:fiq_clocks=fiq_clocks+1; 5'h12:irq_clocks=irq_clocks+1;
+                    5'h13:svc_clocks=svc_clocks+1; 5'h17:abt_clocks=abt_clocks+1; 5'h1b:und_clocks=und_clocks+1;
+                    5'h1f:sys_clocks=sys_clocks+1; default:begin end
+                endcase
                 if(!mode_mask[ref_cpu.cpsr[4:0]]) begin mode_mask[ref_cpu.cpsr[4:0]]=1; modes_seen=modes_seen+1; end
                 if(ref_valid && ready_gate && ref_write) writes=writes+1;
                 if(errors>4) begin $display("FAIL: stopping after mismatches (seed %0d run %0d)",SEED,run); $finish; end
             end
+            if(!valid_mode(ref_cpu.cpsr[4:0])) invalid_exits=invalid_exits+1;
         end
+        $display("runs ended by an invalid mode: %0d of %0d",invalid_exits,RUNS);
         if(errors) $display("FAIL: %0d mismatching clocks",errors);
         else $display("PASS: lockstep over %0d clocks, %0d instruction clocks, %0d Thumb clocks, %0d stores, %0d modes seen (TIMED=%0d seed=%0d)",
             clocks,executed,thumb_clocks,writes,modes_seen,TIMED,SEED);
+        $display("modes: usr=%0d fiq=%0d irq=%0d svc=%0d abt=%0d und=%0d sys=%0d",usr_clocks,fiq_clocks,irq_clocks,svc_clocks,abt_clocks,und_clocks,sys_clocks);
         $finish;
     end
 endmodule
