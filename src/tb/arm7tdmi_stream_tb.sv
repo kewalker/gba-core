@@ -189,7 +189,7 @@ module arm7tdmi_stream_tb #(parameter integer SEED=1, parameter integer CLOCKS=5
     reg ref_irq_delayed=0;
     always @(posedge clk) ref_irq_delayed<=!reset && ref_irq;
     wire ref_idle=!ref_valid && !ref_cpu.exec_pending && !ref_cpu.data_cycle && !ref_cpu.block_cycle && !ref_cpu.instr_fetch_pending;
-    wire dut_idle=!dut_valid && !dut.exec_pending && !dut.data_cycle && !dut.block_cycle && !dut.instr_fetch_pending &&
+    wire dut_idle=!dut_valid && !dut.exec_pending && !dut.decode_pending && !dut.data_cycle && !dut.block_cycle && !dut.instr_fetch_pending &&
         !dut.load_finish && !dut.block_finish && !dut.beat_valid;
     // IRQ coordinator: evaluated just after each rising edge; the sides
     // read its one-clock commands at the falling edge.

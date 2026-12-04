@@ -126,9 +126,11 @@ module gba_cycle_scheduler #(
     // the destination. Charge its actual memory width/waits, not two fixed
     // FPGA or internal clocks. The next target address is available here.
     wire [5:0] refill_fetch_cycles=bus_cycles(cpu_addr,access_size,1'b1,waitcnt);
+    // The CPU may fetch a taken branch's target in the branch's own clock.
+    wire refill_now=refill_pending || (cpu_exec && cpu_refill);
 `ifdef GBK_GAMEPAK_PREFETCH
-    wire [5:0] ordinary_cpu_bus_charge=cpu_access ? bus_cycles(cpu_addr,access_size,cpu_sequential && !(cpu_code && refill_pending),waitcnt)+
-        (cpu_code && refill_pending ? refill_fetch_cycles*2 : 6'd0) : 6'd0;
+    wire [5:0] ordinary_cpu_bus_charge=cpu_access ? bus_cycles(cpu_addr,access_size,cpu_sequential && !(cpu_code && refill_now),waitcnt)+
+        (cpu_code && refill_now ? refill_fetch_cycles*2 : 6'd0) : 6'd0;
     wire [45:0] prefetch_state;
     wire [5:0] cpu_bus_charge;
     wire prefetch_flush=refill_pending || (cpu_exec && cpu_refill) || cpu_irq || dma_active;
@@ -146,8 +148,8 @@ module gba_cycle_scheduler #(
         .word_access(access_size==2),.ordinary_charge(ordinary_cpu_bus_charge),
         .opportunity(prefetch_opportunity),.charge(cpu_bus_charge));
 `else
-    wire [5:0] cpu_bus_charge=cpu_access ? bus_cycles(cpu_addr,access_size,cpu_sequential && !(cpu_code && refill_pending),waitcnt)+
-        (cpu_code && refill_pending ? refill_fetch_cycles*2 : 6'd0) : 6'd0;
+    wire [5:0] cpu_bus_charge=cpu_access ? bus_cycles(cpu_addr,access_size,cpu_sequential && !(cpu_code && refill_now),waitcnt)+
+        (cpu_code && refill_now ? refill_fetch_cycles*2 : 6'd0) : 6'd0;
 `endif
     wire [5:0] cpu_charge=cpu_bus_charge+(cpu_exec ? {2'd0,cpu_internal_cycles}-(cpu_refill ? 6'd2 : 6'd0) : 6'd0);
     wire [5:0] dma_charge=(dma_access ? bus_cycles(dma_addr,dma_size,dma_sequential,waitcnt) : 6'd0)+
@@ -290,7 +292,7 @@ module gba_cycle_scheduler #(
             if(next_debt>maximum_debt) maximum_debt<=next_debt>4095 ? 12'hfff : next_debt[11:0];
             dma_previous<=dma_active;
             if(cpu_access && cpu_code) refill_pending<=0;
-            if((cpu_exec && cpu_refill) || cpu_irq) refill_pending<=1;
+            if((cpu_exec && cpu_refill && !(cpu_access && cpu_code)) || cpu_irq) refill_pending<=1;
             if(cpu_access) begin
                 cpu_history_valid<=1;cpu_next<=cpu_addr+(access_size==2 ? 4 : access_size==1 ? 2 : 1);
                 cpu_previous_write<=cpu_write;

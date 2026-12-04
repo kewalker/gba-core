@@ -552,7 +552,7 @@ module arm7tdmi_core #(
     // Stop only NEW fetches/IRQ entry. A fetch already pending must retain
     // valid until completion; data, block and both locked SWP phases drain.
     wire state_drained=!reset && state_hold && !data_cycle && !load_finish && !block_finish && !beat_valid &&
-        !block_cycle && !exec_pending && !instr_fetch_pending && !swap_active;
+        !block_cycle && !exec_pending && !decode_pending && !instr_fetch_pending && !swap_active;
     // Qualify read-port ownership once after drain, outside the execution
     // datapath. A combinational busy decode here lengthens every Rn read,
     // including the multiplier path, even during ordinary guest execution.
@@ -579,7 +579,7 @@ module arm7tdmi_core #(
     // multiply cycle count (operand dependent) is registered.
     assign timing_exec=exec_pending && !halted && (!execute_two_clock || exec_second);
     assign timing_irq=!halted && irq_pending && !data_cycle && !block_cycle &&
-        !exec_pending && !load_finish && !block_finish && !instr_fetch_pending && fetch_enabled;
+        !exec_pending && !decode_pending && !load_finish && !block_finish && !instr_fetch_pending && fetch_enabled;
 
 `ifdef GBK_SAVESTATE
     // CPU section v1: 45 little-endian words; see savestate implementation plan.
@@ -781,16 +781,56 @@ module arm7tdmi_core #(
         end
     endfunction
     reg fetched_overlap_safe;
+    // Decode stage. A fetch response is only registered (d_word, with its
+    // halfword select, overlap class and following address); the next clock
+    // decodes it, reads its Rm operand and loads the execute registers
+    // (instr_reg, fetched_*). The instruction word arriving from memory no
+    // longer feeds decode and a register-file read in the same clock.
+    reg decode_pending;
+    reg [31:0] d_word,d_next,pending_fetch_pc;
+    reg d_half,d_safe;
+    // Decode advances into an empty execute stage, or alongside an
+    // overlap-safe instruction, which retires in this clock with no bus cycle.
+    wire decode_advance=!reset && !halted && decode_pending && (!exec_pending || fetched_overlap_safe);
+    // Immediate branches (ARM B/BL, Thumb B and Bcc) get their target in
+    // decode: {branch, condition, target}. A taken one fetches the target
+    // in its own execute clock instead of the clock after.
+    function automatic [36:0] decode_branch(input [31:0] w,input thumb_value,halfword,input [31:0] next);
+        reg [15:0] h;
+        begin
+            h=halfword ? w[31:16] : w[15:0];
+            decode_branch=0;
+            if(!thumb_value) begin
+                if(w[27:25]==3'b101) decode_branch={1'b1,w[31:28],next+32'd4+{{6{w[23]}},w[23:0],2'b00}};
+            end else if(h[15:12]==4'hd && h[11:9]!=3'b111)
+                decode_branch={1'b1,h[11:8],next+32'd2+{{23{h[7]}},h[7:0],1'b0}};
+            else if(h[15:11]==5'b11100)
+                decode_branch={1'b1,4'hE,next+32'd2+{{20{h[10]}},h[10:0],1'b0}};
+        end
+    endfunction
+    wire [36:0] d_branch=decode_branch(d_word,thumb,d_half,d_next);
+    reg e_branch;
+    reg [3:0] e_branch_cond;
 `ifdef GBK_CPU_OVERLAP
-    // Address of the next sequential instruction, registered when the
-    // current one is fetched (normal fetch: its address plus size; overlap
-    // fetch: the previous value plus size), so the overlap request does not
-    // start with an adder.
+    // Next address to fetch after the executing instruction, registered when
+    // it leaves decode: the following instruction, or an immediate branch's
+    // target.
     reg [31:0] pc_seq;
-    wire [31:0] overlap_pc=pc_seq;
+    // Next address to fetch ahead: after the decoding instruction if there
+    // is one, otherwise after the executing one.
+    wire [31:0] overlap_pc=decode_pending ? d_next : pc_seq;
 `ifdef GBK_SIM
-    always @(posedge clk) if(!reset && exec_pending && pc_seq!==r[15]+(thumb ? 32'd2 : 32'd4))
+    always @(posedge clk) if(!reset && exec_pending && !e_branch && pc_seq!==r[15]+(thumb ? 32'd2 : 32'd4))
         $fatal(1,"sequential PC %h differs from PC %h plus size",pc_seq,r[15]);
+    // A taken immediate branch must land on its decode-time target.
+    reg branch_check;
+    reg [31:0] branch_check_pc;
+    always @(posedge clk) begin
+        branch_check<=!reset && !halted && exec_pending && e_branch && condition_pass(e_branch_cond,cpsr);
+        branch_check_pc<=pc_seq;
+        if(!reset && branch_check && r[15]!==branch_check_pc)
+            $fatal(1,"branch target %h differs from decode-time target %h",r[15],branch_check_pc);
+    end
 `endif
     wire arm_overlap_safe=!arm_undefined && instr[27:26]==0 && rd!=15 &&
         (instr[25] || !instr[4]) &&
@@ -802,23 +842,39 @@ module arm7tdmi_core #(
           thumb_instr[9:6]!=7 && thumb_instr[9:6]!=13) ||
          (thumb_instr[15:10]==6'b010001 && thumb_instr[9:8]!=3 &&
           thumb_rd_idx!=15 && thumb_rs_idx!=15));
-    wire overlap_issue=TIMED_EXECUTION && !reset && !halted && exec_pending &&
+    // Fetch ahead while every instruction in flight (executing, decoding)
+    // is overlap-safe: none of them can redirect the PC or use the bus.
+    // A load's registered completion clock leaves the bus free too: fetch
+    // the next instruction there unless the load writes the PC (as its
+    // destination or as a written-back base).
+    wire load_fetch_ahead=load_finish && !(data_load && load_rd==4'hF) &&
+        !(data_writeback && data_base_reg==4'hF);
+    wire branch_fetch=exec_pending && e_branch && condition_pass(e_branch_cond,cpsr);
+    wire overlap_issue=TIMED_EXECUTION && !reset && !halted &&
+        (load_fetch_ahead || branch_fetch || ((exec_pending || decode_pending) &&
+        (!exec_pending || fetched_overlap_safe) && (!decode_pending || d_safe))) &&
         !data_cycle && !block_cycle && !swap_active && !instr_fetch_pending &&
         fetch_enabled && !irq_pending && !(irq_q && !cpsr[7]) &&
-        r[15][31:24]==3 && overlap_pc[31:24]==3 && fetched_overlap_safe;
+        r[15][31:24]==3 && overlap_pc[31:24]==3;
 `ifdef GBK_SIM
     always @(posedge clk) if(!reset && exec_pending &&
         fetched_overlap_safe!==(thumb ? thumb_overlap_safe : arm_overlap_safe))
         $fatal(1,"fetch-time overlap decode differs from instr_reg decode");
 `endif
-    assign research_fetch_pc=overlap_issue ? overlap_pc : r[15];
-    wire [31:0] overlap_address_pc=exec_pending ? overlap_pc : r[15];
+`else
+    wire overlap_issue=1'b0;
+    wire [31:0] overlap_pc=r[15];
+`endif
+    // A fetch waiting for memory keeps its own address: with fetch-ahead the
+    // executing instruction (and r[15]) can move on while it waits.
+    wire [31:0] fetch_pc=instr_fetch_pending ? pending_fetch_pc : overlap_issue ? overlap_pc : r[15];
+`ifdef GBK_CPU_OVERLAP
+    assign research_fetch_pc=fetch_pc;
+    wire [31:0] overlap_address_pc=fetch_pc;
 `endif
     assign bus_valid  = !reset && !halted && (data_cycle || block_cycle ||
-`ifdef GBK_CPU_OVERLAP
-                                  overlap_issue ||
-`endif
-                                  (!exec_pending && !load_finish && !block_finish && (fetch_enabled || instr_fetch_pending) && (!irq_pending || instr_fetch_pending)));
+                                  overlap_issue || instr_fetch_pending ||
+                                  (!exec_pending && !decode_pending && !load_finish && !block_finish && fetch_enabled && !irq_pending));
     assign bus_write  = swap_active ? swap_write_phase : block_cycle ? !block_load : (data_cycle && !data_load);
     // Fetches return the aligned instruction word in both ARM and Thumb.
     // Data width persists after a load/store and must tag only that cycle.
@@ -909,11 +965,7 @@ module arm7tdmi_core #(
     wire [4:0] rf_rd_physical=state_register_access && state_banked_word ? state_physical(state_addr) :
         block_cycle && block_user_transfer ? physical_from_code(3'd0,shared_rd_index) :
         physical_from_code(rf_bank,shared_rd_index);
-    wire [4:0] fetch_rm_index=decode_rm_index(bus_rdata,thumb,
-`ifdef GBK_CPU_OVERLAP
-        overlap_issue ? overlap_pc[1] :
-`endif
-        r[15][1]);
+    wire [4:0] fetch_rm_index=decode_rm_index(d_word,thumb,d_half);
     wire [4:0] rf_rm_physical=physical_from_code(rf_bank,fetch_rm_index);
     wire [31:0] rf_rd_value=rf_read(rf_rd_physical,rf_written,rf_aux_newest,rf_main_rd[rf_rd_physical],rf_aux_rd[rf_rd_physical]);
     // Live-value bits per logical register of the current mode. A port's
@@ -1474,6 +1526,8 @@ module arm7tdmi_core #(
             thumb <= 1'b0;
             data_cycle <= 1'b0;
             exec_pending <= 1'b0;exec_second <= 1'b0;load_finish <= 1'b0;load_swap_q <= 1'b0;beat_valid <= 1'b0;block_finish <= 1'b0;
+            decode_pending<=0;d_word<=0;d_half<=0;d_safe<=0;d_next<=0;pending_fetch_pc<=0;
+            e_branch<=0;e_branch_cond<=0;
             instr_reg <= 32'b0;
 `ifdef GBK_SAVESTATE
             fetched_read_indices<=0;fetched_overlap_safe<=0;
@@ -1787,9 +1841,10 @@ module arm7tdmi_core #(
             // before its response can be safely discarded.
             if (irq_q && !cpsr[7])
                 irq_pending <= 1'b1;
-            if (!data_cycle && !block_cycle && !exec_pending &&
-                !irq_pending && bus_valid && !bus_ready)
-                instr_fetch_pending <= 1'b1;
+            if (!data_cycle && !block_cycle &&
+                !irq_pending && bus_valid && !bus_ready) begin
+                instr_fetch_pending <= 1'b1;pending_fetch_pc <= fetch_pc;
+            end
 
             // Execution is selected from registered state only: a pending
             // instruction never coexists with a data, block, swap or load
@@ -2378,45 +2433,47 @@ module arm7tdmi_core #(
             if(swap_active)begin swap_active<=0;swap_write_phase<=0;data_byte<=0;end
             data_load <= 1'b0;
             data_signed <= 1'b0;
-        end else if (bus_ready && bus_valid && !exec_pending) begin
-            if (irq_pending && instr_fetch_pending) begin
-                // This is the response belonging to the fetch that was
-                // issued before IRQ became pending.  It is not the vector
-                // word and must not be executed with PC=00000018.
-                instr_fetch_pending <= 1'b0;
-            end else begin
-                instr_reg <= bus_rdata;
+        end
+        end
+        // Decode: load the execute registers from the registered fetch word.
+        // An instruction retiring alongside has already computed its main
+        // write; forward it into the saved Rm operand (logical index, same
+        // bank code). Rn/Rs are read in execute from the updated file.
+        if(decode_advance)begin
+            instr_reg<=d_word;
+            fetched_overlap_safe<=d_safe;
 `ifdef GBK_SAVESTATE
-                fetched_read_indices<=decode_read_indices(bus_rdata,thumb,r[15][1]);
-                pc_seq<=r[15]+(thumb ? 32'd2 : 32'd4);
-                fetched_overlap_safe<=decode_overlap_safe(bus_rdata,thumb,r[15][1]);
-                fetched_rm_value<=rf_rm_value;
-                fetched_rm_pc<=decode_rm_index(bus_rdata,thumb,r[15][1])==15;
+            fetched_read_indices<=decode_read_indices(d_word,thumb,d_half);
+            fetched_rm_value<=main_write_enable && main_write_index==fetch_rm_index &&
+                fetch_rm_index!=15 ? main_write_data : rf_rm_value;
+            fetched_rm_pc<=fetch_rm_index==15;
 `endif
-                exec_pending <= 1'b1;
-                instr_fetch_pending <= 1'b0;
+`ifdef GBK_CPU_OVERLAP
+            pc_seq<=d_branch[36] ? d_branch[31:0] : d_next;
+`endif
+            e_branch<=d_branch[36];e_branch_cond<=d_branch[35:32];
+            exec_pending<=1;
+            decode_pending<=0;
+        end
+        // Fetch response. Decode is empty or advancing in this clock.
+        if(!reset && !halted && bus_ready && bus_valid && !data_cycle && !block_cycle)begin
+            instr_fetch_pending<=0;
+            // A response to a fetch issued before IRQ became pending is not
+            // the vector word and must not be executed with PC=00000018.
+            if(!(irq_pending && instr_fetch_pending))begin
+                d_word<=bus_rdata;d_half<=fetch_pc[1];
+                d_safe<=decode_overlap_safe(bus_rdata,thumb,fetch_pc[1]);
+                d_next<=fetch_pc+(thumb ? 32'd2 : 32'd4);
+                decode_pending<=1;
             end
         end
-        end
-`ifdef GBK_CPU_OVERLAP
-        // The retiring instruction has already computed its normal write mux.
-        // Forward that result only for the next opcode's saved Rm operand;
-        // Rn/Rs are read from the updated register file on the next cycle.
-        if(overlap_issue)begin
-            if(bus_ready)begin
-                instr_reg<=bus_rdata;
-                fetched_read_indices<=decode_read_indices(bus_rdata,thumb,overlap_pc[1]);
-                pc_seq<=pc_seq+(thumb ? 32'd2 : 32'd4);
-                fetched_overlap_safe<=decode_overlap_safe(bus_rdata,thumb,overlap_pc[1]);
-                // Logical-index forwarding, as in 0.4.0: the retiring
-                // instruction's main write uses the same bank code.
-                fetched_rm_value<=main_write_enable && main_write_index==fetch_rm_index &&
-                    fetch_rm_index!=15 ? main_write_data : rf_rm_value;
-                fetched_rm_pc<=decode_rm_index(bus_rdata,thumb,overlap_pc[1])==15;
-                exec_pending<=1;
-                instr_fetch_pending<=0;
-            end else instr_fetch_pending<=1;
-        end
+`ifdef GBK_SIM
+        if(!reset && decode_advance && aux_write_enable && aux_write_index==fetch_rm_index)
+            $fatal(1,"aux write to the decoding instruction's Rm");
+        if(!reset && bus_ready && bus_valid && !data_cycle && !block_cycle && decode_pending && !decode_advance)
+            $fatal(1,"fetch response while decode is occupied");
+        if(!reset && instr_fetch_pending && (load_finish || block_finish || data_cycle || block_cycle))
+            $fatal(1,"pending fetch alongside a data, block or load completion");
 `endif
         // Register file writes: every read-port copy takes the same write.
         // Aux wins over main on the same register, as before.
