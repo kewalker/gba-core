@@ -753,11 +753,39 @@ module arm7tdmi_core #(
           thumb_instr[9:6]!=7 && thumb_instr[9:6]!=13) ||
          (thumb_instr[15:10]==6'b010001 && thumb_instr[9:8]!=3 &&
           thumb_rd_idx!=15 && thumb_rs_idx!=15));
+    // The instruction-dependent overlap condition, decoded from the fetched
+    // word on the fetch edge (as the register indices are) so the overlap
+    // fetch request does not wait on decode of instr_reg. Same terms as
+    // arm_overlap_safe / thumb_overlap_safe.
+    function automatic decode_overlap_safe(input [31:0] w,input thumb_value,halfword);
+        reg [15:0] t; reg [3:0] trd,trs; reg arm_und,thumb_und,arm_safe,thumb_safe;
+        begin
+            t=halfword ? w[31:16] : w[15:0];
+            arm_und=(w[27:25]==3'b011 && w[4]) || w[27:25]==3'b110 || w[27:24]==4'b1110 ||
+                (w[27:25]==0 && w[7] && w[4] && w[6] && !w[20]);
+            arm_safe=!arm_und && w[27:26]==0 && w[15:12]!=15 && (w[25] || !w[4]) &&
+                ((w[24:21]<8 || w[24:21]>11) || w[20]);
+            thumb_und=t[15:8]==8'hde || t[15:8]==8'hbe || t[15:11]==5'b11101 ||
+                (t[15:12]==4'hb && t[11:8]!=0 && t[11:9]!=2 && t[11:9]!=6);
+            trd=t[15:10]==6'b010001 ? {t[7],t[2:0]} : {1'b0,t[2:0]};
+            trs=t[15:10]==6'b010001 ? {t[6],t[5:3]} : {1'b0,t[5:3]};
+            thumb_safe=!thumb_und &&
+                (t[15:13]==0 || t[15:13]==1 ||
+                 (t[15:10]==6'b010000 && t[9:6]!=2 && t[9:6]!=3 && t[9:6]!=4 && t[9:6]!=7 && t[9:6]!=13) ||
+                 (t[15:10]==6'b010001 && t[9:8]!=3 && trd!=15 && trs!=15));
+            decode_overlap_safe=thumb_value ? thumb_safe : arm_safe;
+        end
+    endfunction
+    reg fetched_overlap_safe;
     wire overlap_issue=TIMED_EXECUTION && !reset && !halted && exec_pending &&
         !data_cycle && !block_cycle && !swap_active && !instr_fetch_pending &&
         fetch_enabled && !irq_pending && !(irq && !cpsr[7]) &&
-        r[15][31:24]==3 && overlap_pc[31:24]==3 &&
-        (thumb ? thumb_overlap_safe : arm_overlap_safe);
+        r[15][31:24]==3 && overlap_pc[31:24]==3 && fetched_overlap_safe;
+`ifdef GBK_SIM
+    always @(posedge clk) if(!reset && exec_pending &&
+        fetched_overlap_safe!==(thumb ? thumb_overlap_safe : arm_overlap_safe))
+        $fatal(1,"fetch-time overlap decode differs from instr_reg decode");
+`endif
     assign research_fetch_pc=overlap_issue ? overlap_pc : r[15];
     wire [31:0] overlap_address_pc=exec_pending ? overlap_pc : r[15];
 `endif
@@ -1381,7 +1409,7 @@ module arm7tdmi_core #(
             exec_pending <= 1'b0;
             instr_reg <= 32'b0;
 `ifdef GBK_SAVESTATE
-            fetched_read_indices<=0;
+            fetched_read_indices<=0;fetched_overlap_safe<=0;
             fetched_rm_value<=0;fetched_rm_pc<=0;
 `endif
             debug_instr_reg <= 32'b0;
@@ -1719,7 +1747,7 @@ module arm7tdmi_core #(
             thumb <= 1'b0;
             instr_reg <= 32'b0;
 `ifdef GBK_SAVESTATE
-            fetched_read_indices<=0;
+            fetched_read_indices<=0;fetched_overlap_safe<=0;
             fetched_rm_value<=0;fetched_rm_pc<=0;
 `endif
             data_cycle <= 1'b0;
@@ -1793,6 +1821,7 @@ module arm7tdmi_core #(
                 instr_reg <= bus_rdata;
 `ifdef GBK_SAVESTATE
                 fetched_read_indices<=decode_read_indices(bus_rdata,thumb,r[15][1]);
+                fetched_overlap_safe<=decode_overlap_safe(bus_rdata,thumb,r[15][1]);
                 fetched_rm_value<=rf_rm_value;
                 fetched_rm_pc<=decode_rm_index(bus_rdata,thumb,r[15][1])==15;
 `endif
@@ -2271,6 +2300,7 @@ module arm7tdmi_core #(
             if(bus_ready)begin
                 instr_reg<=bus_rdata;
                 fetched_read_indices<=decode_read_indices(bus_rdata,thumb,overlap_pc[1]);
+                fetched_overlap_safe<=decode_overlap_safe(bus_rdata,thumb,overlap_pc[1]);
                 // Logical-index forwarding, as in 0.4.0: the retiring
                 // instruction's main write uses the same bank code.
                 fetched_rm_value<=main_write_enable && main_write_index==fetch_rm_index &&
