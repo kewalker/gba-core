@@ -1699,7 +1699,7 @@ module arm7tdmi_core #(
             // restore leaves the current mode's slots to words 13/14.
             if(state_shift && state_valid && state_banked_word && state_addr<6'd34 &&
                !(state_restore && (rf_rd_physical==rf_sp_physical || rf_rd_physical==rf_lr_physical)))
-                write_main_physical(rf_rd_physical,{state_in,rf_rd_value[31:1]});
+                write_main_physical(rf_rd_physical,{state_restore ? state_wdata[0] : rf_rd_value[0],rf_rd_value[31:1]});
 `endif
             // Move restored R8-R14 into the restored mode, one per clock.
             if(restore_flushing)begin
@@ -2444,7 +2444,10 @@ module arm7tdmi_core #(
         end else if ((bus_ready && data_cycle) || load_finish) begin
             load_finish <= 1'b0;
             if(load_finish && load_swap_q)data_byte <= 1'b0;
-            if (data_load) begin
+            // Timed: loads write from their registered completion clock and
+            // stores write their base back at execute, so no register write
+            // here depends on this clock's bus response.
+            if (data_load && (!TIMED_EXECUTION || load_finish)) begin
                 if (data_byte && load_rd != 4'hF)
                     write_main(load_rd,data_signed
                         ? {{24{load_bus_data[(load_lo * 8) + 7]}}, load_bus_data[(load_lo * 8) +: 8]}
@@ -2465,8 +2468,12 @@ module arm7tdmi_core #(
                 r[15] <= {load_word_data[31:2], 2'b00};
             else
                 r[15] <= r[15] + (data_thumb ? 2 : 4);
-                if (data_writeback)
+                if (data_writeback && (!TIMED_EXECUTION || load_finish))
                     write_aux(data_base_reg,TIMED_EXECUTION ? transfer_writeback : alu_result);
+                // A timed store with PC as written-back base keeps that write
+                // for completion; it only loads the PC flip-flops.
+                else if (TIMED_EXECUTION && data_writeback && data_base_reg==4'hF)
+                    r[15] <= transfer_writeback;
             data_cycle <= 1'b0;
             if(swap_active)begin swap_active<=0;swap_write_phase<=0;data_byte<=0;end
             data_load <= 1'b0;
@@ -2507,6 +2514,9 @@ module arm7tdmi_core #(
             end
         end
 `ifdef GBK_SIM
+        if(TIMED_EXECUTION && !reset && !halted && bus_ready && data_cycle && !load_finish && !block_cycle &&
+           !(swap_active && !swap_write_phase) && !data_load && data_writeback && data_base_reg!=4'hF)
+            $fatal(1,"timed store completion with a pending base writeback: base r%0d instr %h thumb=%b pc=%h",data_base_reg,debug_instr_reg,data_thumb,r[15]);
         if(!reset && decode_advance && ((main_write_enable && main_write_index==4'hf && main_write_physical!=5'd31) ||
             (aux_write_enable && aux_write_index==4'hf && aux_write_physical!=5'd31)))
             $fatal(1,"physical-index register write alongside decode");
