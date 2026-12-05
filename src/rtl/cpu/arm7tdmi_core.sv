@@ -374,34 +374,43 @@ module arm7tdmi_core #(
     // are mutually exclusive; use one immediate barrel shifter for both.
     logic [32:0] arm_immediate_result;
 `ifdef GBK_SHARED_ARM_SHIFT
-    // Reverse the operand for LSL so all four operations use one right
-    // barrel. Keep the shifted-out bit in the same network as the result.
+    // ARM barrel shifter as one rotate and a mask: right shifts and rotates
+    // rotate right by n, left shifts by 32-n; the vacated bits are then
+    // filled (zeros or sign) by a mask from the amount. The carry-out is a
+    // bit of the rotated word. Equivalent to shift_arm, with fewer levels.
     function automatic [32:0] shift_arm(input [31:0] value,input [7:0] amount,
         input [1:0] kind,input bit register_count,input carry_in);
-        reg [31:0] reversed,operand,fill;
-        reg [4:0] count;
-        reg [32:0] shifted;
-        reg [31:0] result;
+        reg left,rrx,big,zero;
+        reg [4:0] n,r;
+        reg [31:0] rot,keep,fill,result;
         reg carry_out;
-        reg left,rrx;
         begin
             left=kind==0;
-            rrx=!register_count && amount==0 && kind==3;
-            for(integer bit_index=0;bit_index<32;bit_index=bit_index+1)
-                reversed[bit_index]=value[31-bit_index];
-            operand=left ? reversed : value;
-            fill=kind==2 ? {32{value[31]}} : kind==3 ? value : 32'd0;
-            if(rrx)fill={31'd0,carry_in};
-            count=rrx ? 5'd1 : amount[4:0];
-            shifted={fill,operand,1'b0} >> count;
-            for(integer bit_index=0;bit_index<32;bit_index=bit_index+1)
-                result[bit_index]=left ? shifted[32-bit_index] : shifted[bit_index+1];
-            carry_out=shifted[0];
-            if(amount==0 && (register_count || left))carry_out=carry_in;
-            else if(kind==3 && count==0)carry_out=value[31];
-            else if(kind!=3 && ((amount==0 && !left) || amount>=32))begin
+            zero=amount==0;
+            // Immediate LSR/ASR #0 mean 32; register counts of 32+ saturate.
+            big=kind!=3 && (register_count ? amount>=32 : (zero && (kind==1 || kind==2)));
+            rrx=!register_count && zero && kind==3;
+            n=amount[4:0];
+            r=left ? 5'd0-n : n;
+            rot=(value >> r) | (value << (6'd32-{1'b0,r}));
+            if(r==0)rot=value;
+            // keep: result bits that come from the rotate (not vacated).
+            keep=left ? (32'hffffffff << n) : (32'hffffffff >> n);
+            fill=kind==2 ? {32{value[31]}} : 32'd0;
+            if(kind==3)result=rot;
+            else result=(rot & keep) | (fill & ~keep);
+            carry_out=left ? rot[0] : rot[31];
+            if(rrx)begin
+                result={carry_in,value[31:1]};carry_out=value[0];
+            end else if(zero && (register_count || left))begin
+                result=value;carry_out=carry_in;
+            end else if(kind==3 && n==0)begin
+                // ROR by a nonzero multiple of 32.
+                result=value;carry_out=value[31];
+            end else if(big)begin
                 result=kind==2 ? {32{value[31]}} : 32'd0;
-                carry_out=kind==2 || (kind==1 && amount<=32) ? value[31] : left && amount==32 && value[0];
+                carry_out=kind==2 || (kind==1 && (amount<=32 || !register_count)) ? value[31] :
+                    left && amount==32 && value[0];
             end
             shift_arm={carry_out,result};
         end
