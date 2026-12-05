@@ -2401,19 +2401,6 @@ module arm7tdmi_core #(
             data_cycle <= 1'b0;
             exec_pending <= 1'b0;exec_second <= 1'b0;
             irq_pending <= 1'b0;
-        end else if (bus_ready && block_cycle) begin
-            // Block beats are registered; each load beat's register write
-            // happens the following clock (in parallel with the next beat),
-            // and the last beat's work happens in block_finish.
-            beat_valid <= block_load;beat_data <= bus_rdata;
-            beat_index <= block_reg_index;beat_user <= block_user_transfer;
-            if (block_remaining == (16'b1 << block_reg_index)) begin
-                block_cycle <= 1'b0;block_finish <= 1'b1;
-            end else begin
-                block_remaining <= block_remaining & ~(16'b1 << block_reg_index);
-                block_reg_index <= first_reg(block_remaining & ~(16'b1 << block_reg_index));
-                block_addr <= block_addr + 4;
-            end
         end else if (block_finish) begin
             block_finish <= 1'b0;
             if (block_load && block_reg_index == 4'hF && !block_restore_psr)
@@ -2435,13 +2422,65 @@ module arm7tdmi_core #(
                     if (block_load && block_reg_index == 4'hF)thumb <= block_thumb;
                 end
             end
+        end else if (load_finish) begin
+            // Register-selected completions come before the bus-response
+            // branches, so their register writes do not wait on ready.
+            load_finish <= 1'b0;
+            if(load_finish && load_swap_q)data_byte <= 1'b0;
+            // Timed: loads write from their registered completion clock and
+            // stores write their base back at execute, so no register write
+            // here depends on this clock's bus response.
+            if (data_load && (!TIMED_EXECUTION || load_finish)) begin
+                if (data_byte && load_rd != 4'hF)
+                    write_main(load_rd,data_signed
+                        ? {{24{load_bus_data[(load_lo * 8) + 7]}}, load_bus_data[(load_lo * 8) +: 8]}
+                        : (load_bus_data >> (load_lo * 8)) & 32'h000000ff);
+                // ARM7TDMI odd-address halfword loads: LDRH returns the
+                // aligned halfword rotated right by 8, and LDRSH loads the
+                // addressed byte sign-extended (as LDRSB).
+                else if (data_half && load_rd != 4'hF)
+                    write_main(load_rd,data_signed
+                        ? (load_lo[0] ? {{24{load_half_word[15]}}, load_half_word[15:8]} :
+                                         {{16{load_half_word[15]}}, load_half_word})
+                        : (load_lo[0] ? {load_half_word[7:0], 16'd0, load_half_word[15:8]} :
+                                         {16'd0, load_half_word}));
+                else if (load_rd != 4'hF)
+                    write_main(load_rd,load_word_data);
+            end
+            if (data_load && load_rd == 4'hF)
+                r[15] <= {load_word_data[31:2], 2'b00};
+            else
+                r[15] <= r[15] + (data_thumb ? 2 : 4);
+                if (data_writeback && (!TIMED_EXECUTION || load_finish))
+                    write_aux(data_base_reg,TIMED_EXECUTION ? transfer_writeback : alu_result);
+                // A timed store with PC as written-back base keeps that write
+                // for completion; it only loads the PC flip-flops.
+                else if (TIMED_EXECUTION && data_writeback && data_base_reg==4'hF)
+                    r[15] <= transfer_writeback;
+            data_cycle <= 1'b0;
+            if(swap_active)begin swap_active<=0;swap_write_phase<=0;data_byte<=0;end
+            data_load <= 1'b0;
+            data_signed <= 1'b0;
+        end else if (bus_ready && block_cycle) begin
+            // Block beats are registered; each load beat's register write
+            // happens the following clock (in parallel with the next beat),
+            // and the last beat's work happens in block_finish.
+            beat_valid <= block_load;beat_data <= bus_rdata;
+            beat_index <= block_reg_index;beat_user <= block_user_transfer;
+            if (block_remaining == (16'b1 << block_reg_index)) begin
+                block_cycle <= 1'b0;block_finish <= 1'b1;
+            end else begin
+                block_remaining <= block_remaining & ~(16'b1 << block_reg_index);
+                block_reg_index <= first_reg(block_remaining & ~(16'b1 << block_reg_index));
+                block_addr <= block_addr + 4;
+            end
         end else if (bus_ready && data_cycle && swap_active && !swap_write_phase) begin
             swap_result<=bus_rdata;swap_write_phase<=1;
         end else if (bus_ready && data_cycle && data_load && !load_finish) begin
             load_q <= load_capture_data;load_lo_q <= bus_addr[1:0];load_finish <= 1'b1;
             load_swap_q <= swap_active;data_cycle <= 1'b0;
             if(swap_active)begin swap_active<=0;swap_write_phase<=0; end
-        end else if ((bus_ready && data_cycle) || load_finish) begin
+        end else if (bus_ready && data_cycle) begin
             load_finish <= 1'b0;
             if(load_finish && load_swap_q)data_byte <= 1'b0;
             // Timed: loads write from their registered completion clock and
@@ -2514,6 +2553,9 @@ module arm7tdmi_core #(
             end
         end
 `ifdef GBK_SIM
+        if(reset===1'b0 && ((load_finish===1'b1 && (data_cycle===1'b1 || block_cycle===1'b1 || block_finish===1'b1)) ||
+           (block_finish===1'b1 && (block_cycle===1'b1 || data_cycle===1'b1))))
+            $fatal(1,"registered completion alongside a bus cycle");
         if(TIMED_EXECUTION && !reset && !halted && bus_ready && data_cycle && !load_finish && !block_cycle &&
            !(swap_active && !swap_write_phase) && !data_load && data_writeback && data_base_reg!=4'hF)
             $fatal(1,"timed store completion with a pending base writeback: base r%0d instr %h thumb=%b pc=%h",data_base_reg,debug_instr_reg,data_thumb,r[15]);
