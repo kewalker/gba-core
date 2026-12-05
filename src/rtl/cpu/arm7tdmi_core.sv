@@ -330,6 +330,14 @@ module arm7tdmi_core #(
     reg [3:0] wb_main_idx;
     reg [31:0] wb_main_data,wb_aux_data;
     reg hz_rm,hz_rn,hz_rs;
+    // Second operand shifted in decode (immediate-amount shifts, ARM rotated
+    // immediates, Thumb format 1): value plus carry-out. Where the result
+    // depends on C at execute, a flag says so: e_shift_cflag (carry-out is
+    // C: LSL #0, unrotated immediate) and e_shift_rrx (bit 31 is C).
+    reg [31:0] e_shift_value;
+    reg e_shift_carry,e_shift_cflag,e_shift_rrx;
+    // Register-specified shifts (two clocks): shifted in the first clock.
+    reg [32:0] rshift_q;
     reg [3:0] e_dest_q;
     reg e_may_write_q;
     wire [31:0] e_rm_value=hz_rm && wb_main_en ? wb_main_data : fetched_rm_value;
@@ -825,7 +833,8 @@ module arm7tdmi_core #(
     reg d_half,d_safe;
     // Decode advances into an empty execute stage, or alongside an
     // overlap-safe instruction, which retires in this clock with no bus cycle.
-    wire decode_advance=!reset && !halted && decode_pending && (!exec_pending || fetched_overlap_safe);
+    wire d_shift_stall; // decode waits for a shifted operand (see the shift section)
+    wire decode_advance=!reset && !halted && decode_pending && (!exec_pending || fetched_overlap_safe) && !d_shift_stall;
     // Immediate branches (ARM B/BL, Thumb B and Bcc) get their target in
     // decode: {branch, condition, target}. A taken one fetches the target
     // in its own execute clock instead of the clock after.
@@ -868,6 +877,29 @@ module arm7tdmi_core #(
     wire [31:0] d_pc=d_next-(thumb ? 32'd2 : 32'd4);
     wire [31:0] d_pc_rn=d_pc+(thumb ? 32'd4 : 32'd8);
     wire [31:0] d_pc_rm=d_pc+(thumb ? 32'd4 : (!d_word[25] && d_word[4] ? 32'd12 : 32'd8));
+`ifdef GBK_SHARED_ARM_SHIFT
+    // {rrx, carry-is-C, carry, value}; C itself is applied in execute.
+    function automatic [34:0] decode_preshift(input [31:0] w,input thumb_value,halfword,
+        input [31:0] rm_value,rn_value);
+        reg [15:0] h;
+        reg [32:0] s;
+        reg [31:0] imm;
+        begin
+            h=halfword ? w[31:16] : w[15:0];
+            decode_preshift=0;
+            if(thumb_value)begin
+                s=shift_arm(rn_value,{3'd0,h[10:6]},h[12:11],1'b0,1'b0);
+                decode_preshift={1'b0,h[12:11]==2'b00 && h[10:6]==0,s};
+            end else if(w[27:25]==3'b001)begin
+                imm=rotate_right({24'd0,w[7:0]},{w[11:8],1'b0});
+                decode_preshift={1'b0,w[11:8]==0,imm[31],imm};
+            end else begin
+                s=shift_arm(rm_value,{3'd0,w[11:7]},w[6:5],1'b0,1'b0);
+                decode_preshift={w[6:5]==2'b11 && w[11:7]==0,w[6:5]==2'b00 && w[11:7]==0,s};
+            end
+        end
+    endfunction
+`endif
     reg e_branch;
     reg [3:0] e_branch_cond;
 `ifdef GBK_CPU_OVERLAP
@@ -910,6 +942,7 @@ module arm7tdmi_core #(
         !(data_writeback && data_base_reg==4'hF);
     wire branch_fetch=exec_pending && e_branch && condition_pass(e_branch_cond,cpsr);
     wire overlap_issue=TIMED_EXECUTION && !reset && !halted &&
+        !(decode_pending && d_shift_stall) &&
         (load_fetch_ahead || branch_fetch || ((exec_pending || decode_pending) &&
         (!exec_pending || fetched_overlap_safe) && (!decode_pending || d_safe))) &&
         !data_cycle && !block_cycle && !swap_active && !instr_fetch_pending &&
@@ -1062,6 +1095,29 @@ module arm7tdmi_core #(
         wb_main_en && wb_main_phys==rf_sp_physical ? wb_main_data : rf_sp_file;
     assign rf_lr_value=wb_aux_en && wb_aux_phys==rf_lr_physical ? wb_aux_data :
         wb_main_en && wb_main_phys==rf_lr_physical ? wb_main_data : rf_lr_file;
+`ifdef GBK_SHARED_ARM_SHIFT
+    // Operands as execute formed them: load/store offsets take Rm=PC raw.
+    wire d_rm_raw_pc=!thumb && d_word[27:26]==2'b01;
+    // Inline forward: a continuous function call reading the write-back
+    // registers as globals goes stale in event-driven simulation.
+    wire [31:0] d_preshift_rm=fetch_rm_index[3:0]==4'hf ? (d_rm_raw_pc ? d_pc : d_pc_rm) :
+        wb_aux_en && wb_aux_phys==rf_rm_physical ? wb_aux_data :
+        wb_main_en && wb_main_phys==rf_rm_physical ? wb_main_data : rf_rm_value;
+    wire [31:0] d_preshift_rn=d_read_indices[11:8]==4'hf ? d_pc_rn :
+        wb_aux_en && wb_aux_phys==rf_rn_physical ? wb_aux_data :
+        wb_main_en && wb_main_phys==rf_rn_physical ? wb_main_data : rf_rn_value;
+    wire [34:0] d_preshift=decode_preshift(d_word,thumb,d_half,d_preshift_rm,d_preshift_rn);
+    // Instructions whose shifted operand comes from decode; if the
+    // instruction executing beside decode writes that register, decode waits
+    // a clock (the value then comes from write-back).
+    wire [15:0] d_halfword=d_half ? d_word[31:16] : d_word[15:0];
+    wire d_shift_rm=!thumb && ((d_word[27:25]==3'b000 && !d_word[4]) || d_word[27:25]==3'b011);
+    wire d_shift_rn=thumb && d_halfword[15:13]==3'b000 && d_halfword[12:11]!=2'b11;
+    assign d_shift_stall=exec_pending && e_may_write_q &&
+        ((d_shift_rm && e_dest_q==fetch_rm_index[3:0]) || (d_shift_rn && e_dest_q==d_read_indices[11:8]));
+`else
+    assign d_shift_stall=1'b0;
+`endif
 `ifdef GBK_SIM
     // Simulation view of a logical register in the current mode.
     function automatic [31:0] sim_logical(input [3:0] index);
@@ -1132,6 +1188,10 @@ module arm7tdmi_core #(
             fetched_rn_value=fetched_read_indices[11:8]==15 ? r[15]+(thumb ? 32'd4 : 32'd8) :
                 sim_logical(fetched_read_indices[11:8]);
             if(fetched_rm_pc)fetched_rm_value=r[15]+(thumb ? 32'd4 : (!instr_reg[25] && instr_reg[4] ? 32'd12 : 32'd8));
+`ifdef GBK_SHARED_ARM_SHIFT
+            {e_shift_rrx,e_shift_cflag,e_shift_carry,e_shift_value}=decode_preshift(instr_reg,thumb,r[15][1],
+                fetched_rm_pc && !thumb && instr_reg[27:26]==2'b01 ? r[15] : fetched_rm_value,fetched_rn_value);
+`endif
             fetched_rs_value=sim_logical(fetched_read_indices[3:0]);
         end
     endtask
@@ -1200,9 +1260,10 @@ module arm7tdmi_core #(
 `ifdef GBK_SHARED_ARM_SHIFT
         // Address offsets always use the immediate-count form, including
         // their distinct PC operand. Data processing can take Rs as count.
-        arm_immediate_result=shift_arm(instr[27:26]==2'b01 ? shared_raw_rm : arm_rm_value,
-            instr[27:26]!=2'b01 && instr[4] ? arm_register_shift : {3'd0,instr[11:7]},
-            instr[6:5],instr[27:26]!=2'b01 && instr[4],cpsr[29]);
+        // Shifted in decode (immediate amounts) or in the first clock of a
+        // register-specified shift; C applied here where it decides.
+        arm_immediate_result=instr[27:26]!=2'b01 && instr[4] ? rshift_q :
+            {e_shift_cflag ? cpsr[29] : e_shift_carry,e_shift_rrx ? cpsr[29] : e_shift_value[31],e_shift_value[30:0]};
 `else
         arm_immediate_result=shift_immediate(instr[27:26]==2'b01 ? shared_raw_rm : arm_rm_value,
             instr[11:7],instr[6:5],cpsr[29]);
@@ -1251,6 +1312,12 @@ module arm7tdmi_core #(
         if (instr[25]) begin
             op2 = {24'b0, instr[7:0]};
             rotate_amount = {instr[11:8], 1'b0};
+`ifdef GBK_SHARED_ARM_SHIFT
+            // Rotated in decode.
+            op2 = e_shift_value;
+            if (!e_shift_cflag) shift_carry = e_shift_carry;
+            rotate_amount = 0;
+`endif
             if (rotate_amount != 0) begin
 `ifdef GBK_SAVESTATE
                 op2 = rotate_right(op2,rotate_amount[4:0]);
@@ -1473,6 +1540,10 @@ module arm7tdmi_core #(
             end
         end
 
+`ifdef GBK_SHARED_ARM_SHIFT
+        // Thumb format 1 is shifted in decode.
+        thumb_shift_result = e_shift_value;
+`else
         case (thumb_instr[12:11])
             2'b00: thumb_shift_result = `GBK_RF_THUMB_RS << thumb_instr[10:6];
             2'b01: thumb_shift_result = thumb_instr[10:6] == 0 ? 32'b0 :
@@ -1480,6 +1551,7 @@ module arm7tdmi_core #(
             default: thumb_shift_result = $signed(`GBK_RF_THUMB_RS) >>>
                 (thumb_instr[10:6] == 0 ? 5'd31 : thumb_instr[10:6]);
         endcase
+`endif
         thumb_rd_idx = {1'b0, thumb_instr[2:0]};
         thumb_rs_idx = {1'b0, thumb_instr[5:3]};
         if (thumb_instr[15:10] == 6'b010001) begin
@@ -1501,8 +1573,8 @@ module arm7tdmi_core #(
                 4'b0001: thumb_alu_result = `GBK_RF_THUMB_RD ^ `GBK_RF_THUMB_RS;
 `ifdef GBK_SHARED_THUMB_SHIFT
                 4'd2,4'd3,4'd4,4'd7:begin
-                    {thumb_alu_carry,thumb_alu_result}=shift_arm(`GBK_RF_THUMB_RD,shift_amount_q,
-                        {thumb_instr[8],thumb_instr[6]},1'b1,cpsr[29]);
+                    // Shifted in the instruction's first clock.
+                    {thumb_alu_carry,thumb_alu_result}=rshift_q;
                 end
 `else
                 4'b0010: begin
@@ -1607,6 +1679,10 @@ module arm7tdmi_core #(
         multiply_acc_q<=`GBK_RF_RAW_RD;
         thumb_product_q<=`GBK_RF_THUMB_RD*`GBK_RF_THUMB_RS;
         shift_amount_q<=thumb ? `GBK_RF_THUMB_RS[7:0] : arm_register_shift_now;
+`ifdef GBK_SHARED_ARM_SHIFT
+        rshift_q<=thumb ? shift_arm(`GBK_RF_THUMB_RD,`GBK_RF_THUMB_RS[7:0],{thumb_instr[8],thumb_instr[6]},1'b1,cpsr[29]) :
+            shift_arm(arm_rm_value,arm_register_shift_now,instr[6:5],1'b1,cpsr[29]);
+`endif
         multiply_cycles_thumb_q<=multiply_cycles(`GBK_RF_THUMB_RS,1'b1);
         multiply_cycles_long_q<=multiply_cycles(`GBK_RF_RAW_RS,instr[22]);
         multiply_cycles_short_q<=multiply_cycles(`GBK_RF_RAW_RS,1'b1);
@@ -2058,6 +2134,10 @@ module arm7tdmi_core #(
             if (thumb_instr[15:13] == 3'b000 && thumb_instr[12:11] != 2'b11) begin
                 // Thumb format 1: LSL/LSR/ASR Rd,Rs,#imm5.
                 write_main(thumb_instr[2:0],thumb_shift_result);
+`ifdef GBK_SHARED_ARM_SHIFT
+                cpsr[29] <= e_shift_cflag ? cpsr[29] : e_shift_carry;
+                if (1'b0)
+`endif
                 case (thumb_instr[12:11])
                     2'b00: begin
                         cpsr[29] <= (thumb_instr[10:6] == 0) ? cpsr[29] :
@@ -2598,6 +2678,9 @@ module arm7tdmi_core #(
             hz_rn<=exec_pending && e_may_write_q && e_dest_q==d_read_indices[11:8] && d_read_indices[11:8]!=4'hf;
             hz_rs<=exec_pending && e_may_write_q && e_dest_q==d_read_indices[3:0] && d_read_indices[3:0]!=4'hf;
             e_dest_q<=d_safe_dest[3:0];e_may_write_q<=d_safe && d_safe_dest[4];
+`ifdef GBK_SHARED_ARM_SHIFT
+            {e_shift_rrx,e_shift_cflag,e_shift_carry,e_shift_value}<=d_preshift;
+`endif
             fetched_rm_pc<=fetch_rm_index==15;
 `endif
 `ifdef GBK_CPU_OVERLAP
