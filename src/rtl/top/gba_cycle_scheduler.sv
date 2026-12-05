@@ -174,7 +174,10 @@ module gba_cycle_scheduler #(
     wire [5:0] dma_charge=(dma_access ? bus_cycles(dma_addr,dma_size,dma_sequential,waitcnt) : 6'd0)+
         (dma_active && !dma_previous ? 6'd2 : 6'd0);
     wire [12:0] next_debt=accounted_debt-(gba_tick && accounted_debt!=0 ? 13'd1 : 13'd0);
-    wire [13:0] next_lookahead=(next_debt>4095 ? 14'd4095 : {1'b0,next_debt})+cpu_charge+dma_charge+14'd1;
+    // A DMA access this clock counts as one cycle here (its exact charge
+    // is pending next clock), as the CPU's does.
+    wire [13:0] next_lookahead=(next_debt>4095 ? 14'd4095 : {1'b0,next_debt})+cpu_charge+
+        (dma_access || (dma_active && !dma_previous) ? 14'd1 : 14'd0)+14'd1;
     always @(posedge clk) allow_q<=reset || next_lookahead<LOOKAHEAD;
     reg [31:0] native_cycles,cpu_cycles,dma_cycles,missing_cycles,instructions;
     reg [31:0] cpu_wait_clocks,throttle_clocks,dma_wait_clocks;
