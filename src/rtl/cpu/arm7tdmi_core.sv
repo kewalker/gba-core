@@ -313,6 +313,8 @@ module arm7tdmi_core #(
     // Rn and Rs are read in the decode stage too, so execute starts from
     // registered operands (no register-file read before the ALU).
     reg [31:0] fetched_rn_value,fetched_rs_value;
+    // The executing instruction's Thumb halfword, selected in decode.
+    reg [15:0] thumb_instr_q;
     // Decode on the existing fetch-completion edge, alongside instr_reg.
     // This removes PC halfword selection and Thumb opcode classification
     // from the register-read -> shifter -> ALU execution path. No new cycle.
@@ -1063,6 +1065,7 @@ module arm7tdmi_core #(
     // stage operands from the current registers.
     task automatic sim_seed_operands;
         begin
+            thumb_instr_q=r[15][1] ? instr_reg[31:16] : instr_reg[15:0];
             fetched_rn_value=sim_logical(fetched_read_indices[11:8]);
             fetched_rs_value=sim_logical(fetched_read_indices[3:0]);
         end
@@ -1074,6 +1077,9 @@ module arm7tdmi_core #(
             sim_operands_of={sim_logical(indices[11:8]),sim_logical(indices[3:0])};
         end
     endfunction
+    always @(posedge clk) if(reset===1'b0 && exec_pending===1'b1 && thumb===1'b1 && ^instr_reg!==1'bx &&
+        thumb_instr_q!==(r[15][1] ? instr_reg[31:16] : instr_reg[15:0]))
+        $fatal(1,"decode-time Thumb halfword %h differs from PC selection",thumb_instr_q);
     // Decode-stage operands must equal an execute-time read.
     always @(posedge clk) if(reset===1'b0 && exec_pending===1'b1 && !halted && ^instr_reg!==1'bx) begin
         if(shared_rn_index!=15 && fetched_rn_value!==sim_logical(shared_rn_index))
@@ -1088,7 +1094,8 @@ module arm7tdmi_core #(
     always_comb begin
         instr = instr_reg;
 `ifdef GBK_SAVESTATE
-        thumb_instr = r[15][1] ? instr_reg[31:16] : instr_reg[15:0];
+        // Halfword selected once, in decode.
+        thumb_instr = thumb_instr_q;
         // ARM Rn / Thumb Rs, ARM Rm / Thumb Rd, ARM Rs / Thumb Ro,
         // and accumulation/store/block data share four physical selections.
         shared_rn_index=fetched_read_indices[11:8];
@@ -1569,7 +1576,7 @@ module arm7tdmi_core #(
             instr_reg <= 32'b0;
 `ifdef GBK_SAVESTATE
             fetched_read_indices<=0;fetched_overlap_safe<=0;
-            fetched_rm_value<=0;fetched_rm_pc<=0;fetched_rn_value<=0;fetched_rs_value<=0;
+            fetched_rm_value<=0;fetched_rm_pc<=0;fetched_rn_value<=0;fetched_rs_value<=0;thumb_instr_q<=0;
 `endif
             debug_instr_reg <= 32'b0;
             debug_add_instr <= 32'b0;
@@ -2528,6 +2535,7 @@ module arm7tdmi_core #(
             fetched_overlap_safe<=d_safe;
 `ifdef GBK_SAVESTATE
             fetched_read_indices<=d_read_indices;
+            thumb_instr_q<=d_half ? d_word[31:16] : d_word[15:0];
             fetched_rm_value<=forward_write(fetch_rm_index[3:0],rf_rm_value);
             fetched_rn_value<=forward_write(d_read_indices[11:8],rf_rn_value);
             fetched_rs_value<=forward_write(d_read_indices[3:0],rf_rs_value);
