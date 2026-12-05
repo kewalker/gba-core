@@ -273,7 +273,10 @@ module gba_bus #(
     wire [31:0] state_cpu_rdata,state_scheduler_rdata,state_memory_rdata;
     wire state_power_valid;
     wire [2:0] state_power_rdata;
-    wire state_bus_write=state_reg_write && state_access;
+    // The register access machine issues writes only while held (from
+    // registers; see gba_state_register_access), so the strobe is not
+    // re-qualified with the live hold.
+    wire state_bus_write=state_reg_write;
     wire state_map_idle;
     // Once parked, accesses through the shared map belong to the state copier.
     assign state_transactions_idle=state_access || (state_map_idle && !state_bulk_busy);

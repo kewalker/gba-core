@@ -41,8 +41,11 @@ module gba_state_register_access #(
     // registers only (valid one clock earlier); the access completes when
     // the target is still valid, so a write whose target dropped valid that
     // clock (each target gates its write on its own valid) is retried.
-    reg valid_q=0;
+    reg valid_q=0,held_q=0;
     always @(posedge clk) valid_q<=phase==ACCESS && settled && register_valid;
+    // The hold (guest parked and drained) only drops after this access
+    // completes or on reset, so the write pulse may use it a clock late.
+    always @(posedge clk) held_q<=held;
     reg [WAIT_BITS-1:0] elapsed=0;
     function automatic [15:0] address_of(input [7:0] index);
         reg [7:0] group_address,index_base;
@@ -159,9 +162,9 @@ module gba_state_register_access #(
     assign request_ready=phase==IDLE;
     assign response_valid=phase==RESPONSE;
 `ifdef GBK_STATE_SERIAL
-    assign register_write=phase==ACCESS && settled && writing && width==0 && held && !cancel && valid_q;
+    assign register_write=phase==ACCESS && settled && writing && width==0 && held_q && !cancel && valid_q;
 `else
-    assign register_write=phase==ACCESS && settled && writing && held && !cancel && valid_q;
+    assign register_write=phase==ACCESS && settled && writing && held_q && !cancel && valid_q;
 `endif
     initial if(TIMEOUT_CYCLES<1)$error("Invalid register access timeout");
     always @(posedge clk)case(phase)
