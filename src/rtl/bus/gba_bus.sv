@@ -267,7 +267,18 @@ module gba_bus #(
     logic        cpu_req, cpu_write, cpu_ready;
 `ifdef GBK_SAVESTATE
     // Reuse the existing CPU/scheduler/peripheral instances. No shadow machine.
-    wire state_access=(state_hold===1'b1) && state_cpu_quiescent && state_dma_quiescent;
+    // CPU and DMA drain is registered: a requested hold reaches every
+    // section one clock after both report drained (release stays immediate),
+    // so drain status (e.g. a DMA completion) does not feed the guest tick,
+    // the peripherals' freeze or the state register path in the same clock.
+    // Both stop starting work while the hold is requested, so drain stays.
+    reg state_drained_q=0;
+    always @(posedge clk) state_drained_q<=!reset && state_cpu_quiescent && state_dma_quiescent;
+    wire state_access=(state_hold===1'b1) && state_drained_q;
+`ifdef GBK_SIM
+    always @(posedge clk) if(reset===1'b0 && state_access && !(state_cpu_quiescent && state_dma_quiescent))
+        $fatal(1,"CPU/DMA left drain while the state hold is granted");
+`endif
     assign state_held=state_access;
     wire state_cpu_valid,state_scheduler_valid,state_memory_valid;
     wire [31:0] state_cpu_rdata,state_scheduler_rdata,state_memory_rdata;
@@ -367,7 +378,7 @@ module gba_bus #(
         assign cpu_allow=1;assign dma_allow=1;assign gba_tick=0;assign debug_cycle_profile=0;
     end endgenerate
 
-    arm7tdmi_core #(.RESET_PC(RESET_PC),.TIMED_EXECUTION(FAST_CPU)) cpu (
+    arm7tdmi_core #(.RESET_PC(RESET_PC),.TIMED_EXECUTION(FAST_CPU),.FETCH_DATA_PORT(1)) cpu (
 `ifdef GBK_SAVESTATE
         .state_request(state_cpu_request),.state_write(state_bus_write && state_reg_addr[15:8]==0 && state_reg_addr[7:0]<45),
 `ifdef GBK_STATE_SERIAL
@@ -382,7 +393,7 @@ module gba_bus #(
 `endif
         .execution_enable(cpu_allow),.timing_code,.timing_thumb,.timing_exec,.timing_irq,.timing_internal_cycles,.timing_refill,
         .bus_valid(cpu_req), .bus_write(cpu_write), .bus_size(cpu_size),.bus_lock(cpu_bus_lock),
-        .bus_addr(cpu_addr), .bus_wdata(cpu_wdata), .bus_rdata(cpu_rdata),
+        .bus_addr(cpu_addr), .bus_wdata(cpu_wdata), .bus_rdata(cpu_rdata), .bus_fetch_rdata(mem_rdata),
         .bus_ready(cpu_ready), .irq(peripheral_irq), .debug_pc,
         .debug_restart_context, .debug_restart_valid,
         .debug_r0(cpu_debug_r0), .debug_cpsr,
