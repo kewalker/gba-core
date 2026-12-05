@@ -556,6 +556,9 @@ module arm7tdmi_core #(
     // The instruction stays pending (one scheduler charge, timing_exec in the
     // first clock only), so fetch and IRQ entry wait for the second clock.
     logic signed [65:0] multiply_product_q;
+    // Multiply-accumulate operand (Rd port), registered with the product in
+    // the first of the two multiply clocks; nothing writes in between.
+    logic [31:0] multiply_acc_q;
     logic [31:0] thumb_product_q;
     reg exec_second;
     wire execute_two_clock;
@@ -859,6 +862,12 @@ module arm7tdmi_core #(
         end
     endfunction
     wire [4:0] d_safe_dest=decode_safe_dest(d_word,thumb,d_half);
+    // The decoding instruction's PC and its PC operand values (as execute
+    // formed them from r[15]: Rn PC+8 / Thumb +4; Rm PC+12 with a
+    // register-specified shift).
+    wire [31:0] d_pc=d_next-(thumb ? 32'd2 : 32'd4);
+    wire [31:0] d_pc_rn=d_pc+(thumb ? 32'd4 : 32'd8);
+    wire [31:0] d_pc_rm=d_pc+(thumb ? 32'd4 : (!d_word[25] && d_word[4] ? 32'd12 : 32'd8));
     reg e_branch;
     reg [3:0] e_branch_cond;
 `ifdef GBK_CPU_OVERLAP
@@ -1120,7 +1129,9 @@ module arm7tdmi_core #(
     task automatic sim_seed_operands;
         begin
             thumb_instr_q=r[15][1] ? instr_reg[31:16] : instr_reg[15:0];
-            fetched_rn_value=sim_logical(fetched_read_indices[11:8]);
+            fetched_rn_value=fetched_read_indices[11:8]==15 ? r[15]+(thumb ? 32'd4 : 32'd8) :
+                sim_logical(fetched_read_indices[11:8]);
+            if(fetched_rm_pc)fetched_rm_value=r[15]+(thumb ? 32'd4 : (!instr_reg[25] && instr_reg[4] ? 32'd12 : 32'd8));
             fetched_rs_value=sim_logical(fetched_read_indices[3:0]);
         end
     endtask
@@ -1161,9 +1172,10 @@ module arm7tdmi_core #(
         // Putting state address selection on Rn fed it into Thumb multiply
         // and the execution ALU. This preserves four physical read selections.
         if(state_register_access && state_addr<15)shared_rd_index=state_addr[3:0];
-        arm_rn_value=shared_rn_index==15 ? r[15]+(thumb ? 32'd4 : 32'd8) : e_rn_value;
-        arm_rm_value=read_rm_with_pc(r[15]+(thumb ? 32'd4 :
-            (!instr[25] && instr[4] ? 32'd12 : 32'd8)));
+        // PC operands (PC+4/8/12) are computed in decode, into the operand
+        // registers; only the raw-PC selections below read r[15].
+        arm_rn_value=e_rn_value;
+        arm_rm_value=e_rm_value;
         shared_raw_rn=shared_rn_index==15 ? r[15] : arm_rn_value;
         shared_raw_rm=read_rm_with_pc(r[15]);
         shared_raw_rs=shared_rs_index==15 ? r[15] : e_rs_value;
@@ -1216,7 +1228,7 @@ module arm7tdmi_core #(
         multiply_product = multiply_product_q;
         // Compute upper carry alternatives in parallel with the low word.
         // A full 64-bit accumulation chain exceeded the execution period.
-        multiply_low_sum = {1'b0,multiply_product[31:0]} + {1'b0,`GBK_RF_RAW_RD};
+        multiply_low_sum = {1'b0,multiply_product[31:0]} + {1'b0,multiply_acc_q};
         multiply_high_sum0 = multiply_product[63:32] + `GBK_RF_RAW_RN;
         // Seed the carry in the adder's low bit. An explicit trailing +1
         // synthesized as a second carry chain after the high-word sum.
@@ -1592,6 +1604,7 @@ module arm7tdmi_core #(
         instr[27:25]==3'b000 && instr[4] && instr[27:4]!=24'h12fff1;
     always_ff @(posedge clk) begin
         multiply_product_q<=multiply_a_extended*multiply_b_extended;
+        multiply_acc_q<=`GBK_RF_RAW_RD;
         thumb_product_q<=`GBK_RF_THUMB_RD*`GBK_RF_THUMB_RS;
         shift_amount_q<=thumb ? `GBK_RF_THUMB_RS[7:0] : arm_register_shift_now;
         multiply_cycles_thumb_q<=multiply_cycles(`GBK_RF_THUMB_RS,1'b1);
@@ -2538,7 +2551,9 @@ module arm7tdmi_core #(
             end
         end else if (bus_ready && data_cycle && swap_active && !swap_write_phase) begin
             swap_result<=bus_rdata;swap_write_phase<=1;
-        end else if (bus_ready && data_cycle && data_load && !load_finish) begin
+        // Timed stores also complete through load_finish: their PC update
+        // (and a PC base writeback) leave registers, not the bus response.
+        end else if (bus_ready && data_cycle && (data_load || TIMED_EXECUTION) && !load_finish) begin
             load_q <= load_capture_data;load_lo_q <= bus_addr[1:0];load_finish <= 1'b1;
             load_swap_q <= swap_active;data_cycle <= 1'b0;
             if(swap_active)begin swap_active<=0;swap_write_phase<=0; end
@@ -2574,8 +2589,8 @@ module arm7tdmi_core #(
 `ifdef GBK_SAVESTATE
             fetched_read_indices<=d_read_indices;
             thumb_instr_q<=d_half ? d_word[31:16] : d_word[15:0];
-            fetched_rm_value<=wb_forward(rf_rm_physical,rf_rm_value);
-            fetched_rn_value<=wb_forward(rf_rn_physical,rf_rn_value);
+            fetched_rm_value<=fetch_rm_index[3:0]==4'hf ? d_pc_rm : wb_forward(rf_rm_physical,rf_rm_value);
+            fetched_rn_value<=d_read_indices[11:8]==4'hf ? d_pc_rn : wb_forward(rf_rn_physical,rf_rn_value);
             fetched_rs_value<=wb_forward(rf_rs_physical,rf_rs_value);
             // The instruction retiring beside decode (overlap-safe) writes at
             // most its predicted main destination.
