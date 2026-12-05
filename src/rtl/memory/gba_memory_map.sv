@@ -629,6 +629,9 @@ module gba_memory_map #(
     always @(posedge clk)rtc_enable_sync<={rtc_enable_sync[0],cart_rtc===1'b1};
     wire gpio_read_enable,cartridge_irq;
     wire [31:0] gpio_rdata;
+    reg gpio_write_q=0;
+    reg [31:0] gpio_addr_q=0,gpio_wdata_q=0;
+    reg [1:0] gpio_size_q=0;
     wire hit_gpio=rtc_enable_sync[1] && addr[31:25]>=7'h04 && addr[31:25]<=7'h06 &&
 `ifdef GBK_GAMEPAK_NATIVE_BUS
         !native_cart &&
@@ -644,8 +647,15 @@ module gba_memory_map #(
         .host_epoch(rtc_host_epoch),.persistence_request(rtc_persistence_request),
         .persistence_operation(rtc_persistence_operation),.persistence_payload(rtc_persistence_payload),
         .persistence_acknowledge(rtc_persistence_acknowledge),.persistence_reply(rtc_persistence_reply),
-        .bus_write(req && write && hit_gpio && !dma_active),.addr(read_state==14 ? pending_addr : addr),
-        .wdata,.size,.rdata(gpio_rdata),.read_enable(gpio_read_enable),.irq(cartridge_irq));
+        .bus_write(gpio_write_q),.addr(gpio_write_q ? gpio_addr_q : read_state==14 ? pending_addr : addr),
+        .wdata(gpio_wdata_q),.size(gpio_write_q ? gpio_size_q : size),.rdata(gpio_rdata),.read_enable(gpio_read_enable),.irq(cartridge_irq));
+    // CPU writes to the cartridge GPIO (RTC pins) land one clock after the
+    // request: the RTC is bit-banged by separate instructions, and its reads
+    // use the registered pending address, never in the landing clock.
+    always_ff @(posedge clk) begin
+        gpio_write_q<=!reset && req && write && hit_gpio && !dma_active;
+        gpio_addr_q<=addr;gpio_wdata_q<=wdata;gpio_size_q<=size;
+    end
     wire hit_cart  = (addr[31:24] >= 8'h08) && (addr[31:24] <= 8'h0D) && !hit_eeprom && !hit_gpio
 `ifdef GBK_GAMEPAK_NATIVE_BUS
         && !native_cart
