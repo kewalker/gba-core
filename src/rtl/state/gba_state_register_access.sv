@@ -37,6 +37,12 @@ module gba_state_register_access #(
     localparam WAIT_BITS=TIMEOUT_CYCLES>1 ? $clog2(TIMEOUT_CYCLES) : 1;
     reg [2:0] phase=IDLE;
     reg writing=0,settled=0;
+    // Validity captured in the settled access window. A write pulse leaves
+    // registers only (valid one clock earlier); the access completes when
+    // the target is still valid, so a write whose target dropped valid that
+    // clock (each target gates its write on its own valid) is retried.
+    reg valid_q=0;
+    always @(posedge clk) valid_q<=phase==ACCESS && settled && register_valid;
     reg [WAIT_BITS-1:0] elapsed=0;
     function automatic [15:0] address_of(input [7:0] index);
         reg [7:0] group_address,index_base;
@@ -153,9 +159,9 @@ module gba_state_register_access #(
     assign request_ready=phase==IDLE;
     assign response_valid=phase==RESPONSE;
 `ifdef GBK_STATE_SERIAL
-    assign register_write=phase==ACCESS && settled && writing && width==0 && held && !cancel && register_valid;
+    assign register_write=phase==ACCESS && settled && writing && width==0 && held && !cancel && valid_q;
 `else
-    assign register_write=phase==ACCESS && settled && writing && held && !cancel && register_valid;
+    assign register_write=phase==ACCESS && settled && writing && held && !cancel && valid_q;
 `endif
     initial if(TIMEOUT_CYCLES<1)$error("Invalid register access timeout");
     always @(posedge clk)case(phase)
@@ -181,7 +187,7 @@ module gba_state_register_access #(
 `ifdef GBK_STATE_SERIAL
             else if(register_valid && width!=0)begin count<=0;phase<=SHIFT;end
 `endif
-            else if(register_valid)begin response_rdata<=register_rdata;phase<=RESPONSE;end
+            else if(register_valid && (!writing || valid_q))begin response_rdata<=register_rdata;phase<=RESPONSE;end
             else if(elapsed==TIMEOUT_CYCLES-1)begin response_error<=1;phase<=RESPONSE;end
             else elapsed<=elapsed+1'b1;
 `ifdef GBK_STATE_SERIAL
