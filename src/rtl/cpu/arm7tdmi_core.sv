@@ -968,9 +968,9 @@ module arm7tdmi_core #(
     assign research_fetch_pc=fetch_pc;
     wire [31:0] overlap_address_pc=fetch_pc;
 `endif
-    assign bus_valid  = !reset && !halted && (data_cycle || block_cycle ||
+    assign bus_valid  = !reset && !halted && (data_cycle || (block_cycle && !block_prime) ||
                                   overlap_issue || instr_fetch_pending ||
-                                  (!exec_pending && !decode_pending && !load_finish && !block_finish && fetch_enabled && !irq_pending));
+                                  (!exec_pending && !decode_pending && !load_finish && !block_finish && !block_cycle && fetch_enabled && !irq_pending));
     assign bus_write  = swap_active ? swap_write_phase : block_cycle ? !block_load : (data_cycle && !data_load);
     // Fetches return the aligned instruction word in both ARM and Thumb.
     // Data width persists after a load/store and must tag only that cycle.
@@ -1018,8 +1018,17 @@ module arm7tdmi_core #(
     // (nothing writes registers between execute and the data cycle), so the
     // store request does not wait on a register-file read.
     reg [31:0] store_data_q;
-    assign bus_wdata  = swap_active ? swap_store : block_cycle ?
-        (block_reg_index==15 ? r[15]+(block_thumb ? 4 : 12) : block_store_value) :
+    // Block stores: each beat's data is read a beat ahead (the first in a
+    // setup clock, block_prime, with no bus request), so the store request
+    // does not wait on a register-file read.
+    reg block_prime;
+    reg [31:0] block_wdata_q;
+    wire [3:0] block_next_index=first_reg(block_remaining & ~(16'b1 << block_reg_index));
+    wire [3:0] block_read_index=block_prime ? block_reg_index : block_next_index;
+    wire [31:0] block_read_value=block_read_index==15 ? r[15]+(block_thumb ? 32'd4 : 32'd12) :
+        block_writeback && block_read_index==block_base_reg && block_first_reg!=block_base_reg ?
+        block_final_base : `GBK_RF_BLOCK;
+    assign bus_wdata  = swap_active ? swap_store : block_cycle ? block_wdata_q :
         (data_byte ? {24'b0, store_data_q[7:0]} : (data_half ? {16'b0, store_data_q[15:0]} : store_data_q));
 `ifdef GBK_SIM
     // Untimed only: timed stores write their base back at execute, so a
@@ -1226,7 +1235,7 @@ module arm7tdmi_core #(
         shared_rn_index=fetched_read_indices[11:8];
         shared_rm_index=fetched_read_indices[7:4];
         shared_rs_index=fetched_read_indices[3:0];
-        shared_rd_index=block_cycle ? block_reg_index :
+        shared_rd_index=block_cycle ? block_read_index :
             (data_cycle && data_thumb ? load_rd : instr[15:12]);
         // Reuse the store/accumulator-data port for quiescent inspection.
         // Putting state address selection on Rn fed it into Thumb multiply
@@ -1745,6 +1754,7 @@ module arm7tdmi_core #(
             block_remaining <= 16'b0;
             block_count <= 0;
             block_reg_index <= 0;
+            block_prime <= 1'b0;block_wdata_q <= 0;
             block_addr <= 0;
             block_base <= 0;
             block_final_base <= 0;
@@ -2053,7 +2063,7 @@ module arm7tdmi_core #(
             exec_pending <= 1'b0;exec_second <= 1'b0;
             debug_instr_reg <= {16'b0, thumb_instr};
             if (thumb_instr[15:11] == 5'b11000 || thumb_instr[15:11] == 5'b11001) begin
-                block_cycle <= 1'b1;
+                block_cycle <= 1'b1;block_prime <= !thumb_instr[11];
                 block_load <= thumb_instr[11];
                 block_writeback <= !thumb_instr[11] || !thumb_instr[{1'b0,thumb_instr[10:8]}];
                 block_thumb <= 1'b1;
@@ -2069,7 +2079,7 @@ module arm7tdmi_core #(
                 block_addr <= `GBK_RF_THUMB_IMM;
             end else if (thumb_instr[15:12] == 4'b1011 &&
                 (thumb_instr[11:9] == 3'b010 || thumb_instr[11:9] == 3'b110)) begin
-                block_cycle <= 1'b1;
+                block_cycle <= 1'b1;block_prime <= !thumb_instr[11];
                 block_load <= thumb_instr[11];
                 block_writeback <= 1'b1;
                 block_thumb <= 1'b1;
@@ -2420,7 +2430,7 @@ module arm7tdmi_core #(
                     transfer_addr<=`GBK_RF_RAW_RN;
                     swap_store<=instr[22] ? {24'd0,`GBK_RF_RAW_RM[7:0]} : `GBK_RF_RAW_RM;
                 end else if (instr[27:25] == 3'b100) begin
-                    block_cycle <= 1'b1;
+                    block_cycle <= 1'b1;block_prime <= !instr[20];
                     block_load <= instr[20];
                     block_writeback <= instr[21] && !(instr[20] && instr[instr[19:16]]);
                     block_thumb <= 1'b0;
@@ -2616,7 +2626,7 @@ module arm7tdmi_core #(
             if(swap_active)begin swap_active<=0;swap_write_phase<=0;data_byte<=0;end
             data_load <= 1'b0;
             data_signed <= 1'b0;
-        end else if (bus_ready && block_cycle) begin
+        end else if (bus_ready && block_cycle && !block_prime) begin
             // Block beats are registered; each load beat's register write
             // happens the following clock (in parallel with the next beat),
             // and the last beat's work happens in block_finish.
@@ -2659,6 +2669,10 @@ module arm7tdmi_core #(
             if(hz_rn)begin fetched_rn_value<=e_rn_value;hz_rn<=0;end
             if(hz_rs)begin fetched_rs_value<=e_rs_value;hz_rs<=0;end
         end
+        if (block_cycle && block_prime) begin
+            block_prime <= 1'b0;block_wdata_q <= block_read_value;
+        end else if (bus_ready && block_cycle && !block_load)
+            block_wdata_q <= block_read_value;
         // Decode: load the execute registers from the registered fetch word.
         // An instruction retiring alongside has already computed its main
         // write; forward it into the saved Rm operand (logical index, same
@@ -2703,6 +2717,11 @@ module arm7tdmi_core #(
             end
         end
 `ifdef GBK_SIM
+        if(reset===1'b0 && !halted && bus_valid===1'b1 && block_cycle===1'b1 && block_load===1'b0 && block_prime===1'b0 &&
+           block_wdata_q!==(block_reg_index==15 ? r[15]+(block_thumb ? 32'd4 : 32'd12) :
+               block_writeback && block_reg_index==block_base_reg && block_first_reg!=block_base_reg ? block_final_base :
+               block_user_transfer ? sim_physical(physical_from_code(3'd0,block_reg_index)) : sim_logical(block_reg_index)))
+            $fatal(1,"block store beat r%0d data %h differs from an in-beat read",block_reg_index,block_wdata_q);
         if(reset===1'b0 && ((load_finish===1'b1 && (data_cycle===1'b1 || block_cycle===1'b1 || block_finish===1'b1)) ||
            (block_finish===1'b1 && (block_cycle===1'b1 || data_cycle===1'b1))))
             $fatal(1,"registered completion alongside a bus cycle");
