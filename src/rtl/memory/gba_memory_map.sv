@@ -647,11 +647,12 @@ module gba_memory_map #(
         .host_epoch(rtc_host_epoch),.persistence_request(rtc_persistence_request),
         .persistence_operation(rtc_persistence_operation),.persistence_payload(rtc_persistence_payload),
         .persistence_acknowledge(rtc_persistence_acknowledge),.persistence_reply(rtc_persistence_reply),
-        .bus_write(gpio_write_q),.addr(gpio_write_q ? gpio_addr_q : read_state==14 ? pending_addr : addr),
+        .bus_write(gpio_write_q),.addr(gpio_write_q ? gpio_addr_q : pending_addr),
         .wdata(gpio_wdata_q),.size(gpio_write_q ? gpio_size_q : size),.rdata(gpio_rdata),.read_enable(gpio_read_enable),.irq(cartridge_irq));
     // CPU writes to the cartridge GPIO (RTC pins) land one clock after the
     // request: the RTC is bit-banged by separate instructions, and its reads
-    // use the registered pending address, never in the landing clock.
+    // use the registered pending address (read state 14), never in the
+    // landing clock; the live request address is not needed.
     always_ff @(posedge clk) begin
         gpio_write_q<=!reset && req && write && hit_gpio && !dma_active;
         gpio_addr_q<=addr;gpio_wdata_q<=wdata;gpio_size_q<=size;
