@@ -834,7 +834,8 @@ module arm7tdmi_core #(
     // The fetched Thumb halfword, selected on arrival; decode reads it
     // (as the low half of d_dec_word) instead of selecting by d_half.
     reg [15:0] d_hw;
-    wire [31:0] d_dec_word=thumb ? {16'd0,d_hw} : d_word;
+    // Selected at fetch (Thumb: the halfword in the low half).
+    reg [31:0] d_dec_word;
     reg d_half,d_safe;
     // Decode advances into an empty execute stage, or alongside an
     // overlap-safe instruction, which retires in this clock with no bus cycle.
@@ -1125,7 +1126,10 @@ module arm7tdmi_core #(
     wire [31:0] d_preshift_rn=d_read_indices[11:8]==4'hf ? d_pc_rn :
         wb_aux_en && wb_aux_phys==rf_rn_physical ? wb_aux_data :
         wb_main_en && wb_main_phys==rf_rn_physical ? wb_main_data : rf_rn_value;
-    wire [34:0] d_preshift=decode_preshift(d_dec_word,thumb,1'b0,d_preshift_rm,d_preshift_rn);
+    wire [31:0] shift_word=e_shift_redo_q ? (thumb ? {16'd0,thumb_instr_q} : instr_reg) : d_dec_word;
+    wire [31:0] shift_rm=e_shift_redo_q ? e_rm_value : d_preshift_rm;
+    wire [31:0] shift_rn=e_shift_redo_q ? e_rn_value : d_preshift_rn;
+    wire [34:0] d_preshift=decode_preshift(shift_word,thumb,1'b0,shift_rm,shift_rn);
     // Instructions whose shifted operand comes from decode; if the
     // instruction executing beside decode writes that register, decode waits
     // a clock (the value then comes from write-back).
@@ -1733,7 +1737,7 @@ module arm7tdmi_core #(
             thumb <= 1'b0;
             data_cycle <= 1'b0;
             exec_pending <= 1'b0;exec_second <= 1'b0;load_finish <= 1'b0;load_swap_q <= 1'b0;beat_valid <= 1'b0;block_finish <= 1'b0;
-            decode_pending<=0;d_word<=0;d_half<=0;d_hw<=0;d_safe<=0;d_next<=0;pending_fetch_pc<=0;
+            decode_pending<=0;d_word<=0;d_half<=0;d_hw<=0;d_dec_word<=0;d_safe<=0;d_next<=0;pending_fetch_pc<=0;
             e_branch<=0;e_branch_cond<=0;
             instr_reg <= 32'b0;
 `ifdef GBK_SAVESTATE
@@ -2070,8 +2074,7 @@ module arm7tdmi_core #(
                 // Redo clock: shift the operand written by the previous
                 // instruction (now in write-back), then execute next clock.
                 e_shift_redo_q <= 1'b0;
-                {e_shift_rrx,e_shift_cflag,e_shift_carry,e_shift_value} <=
-                    decode_preshift(instr_reg,thumb,r[15][1],e_rm_value,e_rn_value);
+                {e_shift_rrx,e_shift_cflag,e_shift_carry,e_shift_value} <= d_preshift;
             end else
 `endif
             if (exec_pending && !exec_second && execute_two_clock) begin
@@ -2733,6 +2736,7 @@ module arm7tdmi_core #(
             if(!(irq_pending && instr_fetch_pending))begin
                 d_word<=fetch_rdata;d_half<=fetch_pc[1];
                 d_hw<=fetch_pc[1] ? fetch_rdata[31:16] : fetch_rdata[15:0];
+                d_dec_word<=thumb ? {16'd0,fetch_pc[1] ? fetch_rdata[31:16] : fetch_rdata[15:0]} : fetch_rdata;
                 d_safe<=decode_overlap_safe(fetch_rdata,thumb,fetch_pc[1]);
                 d_next<=fetch_pc+(thumb ? 32'd2 : 32'd4);
                 decode_pending<=1;
