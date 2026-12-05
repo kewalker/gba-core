@@ -330,6 +330,7 @@ module arm7tdmi_core #(
     reg [3:0] wb_main_idx;
     reg [31:0] wb_main_data,wb_aux_data;
     reg hz_rm,hz_rn,hz_rs;
+    reg e_shift_redo_q; // execute redo clock for a dependent shifted operand
     // Second operand shifted in decode (immediate-amount shifts, ARM rotated
     // immediates, Thumb format 1): value plus carry-out. Where the result
     // depends on C at execute, a flag says so: e_shift_cflag (carry-out is
@@ -619,7 +620,7 @@ module arm7tdmi_core #(
     assign timing_thumb=thumb;
     // A two-clock instruction is charged in its second clock, where the
     // multiply cycle count (operand dependent) is registered.
-    assign timing_exec=exec_pending && !halted && (!execute_two_clock || exec_second);
+    assign timing_exec=exec_pending && !halted && !e_shift_redo_q && (!execute_two_clock || exec_second);
     assign timing_irq=!halted && irq_pending && !data_cycle && !block_cycle &&
         !exec_pending && !decode_pending && !load_finish && !block_finish && !instr_fetch_pending && fetch_enabled;
 
@@ -830,11 +831,18 @@ module arm7tdmi_core #(
     // longer feeds decode and a register-file read in the same clock.
     reg decode_pending;
     reg [31:0] d_word,d_next,pending_fetch_pc;
+    // The fetched Thumb halfword, selected on arrival; decode reads it
+    // (as the low half of d_dec_word) instead of selecting by d_half.
+    reg [15:0] d_hw;
+    wire [31:0] d_dec_word=thumb ? {16'd0,d_hw} : d_word;
     reg d_half,d_safe;
     // Decode advances into an empty execute stage, or alongside an
     // overlap-safe instruction, which retires in this clock with no bus cycle.
     wire d_shift_stall; // decode waits for a shifted operand (see the shift section)
-    wire decode_advance=!reset && !halted && decode_pending && (!exec_pending || fetched_overlap_safe) && !d_shift_stall;
+    // A shifted operand that depends on the instruction retiring beside
+    // decode is recomputed in an extra execute clock (e_shift_redo_q); that
+    // clock does not retire, so decode and fetch-ahead wait on the register.
+    wire decode_advance=!reset && !halted && decode_pending && (!exec_pending || (fetched_overlap_safe && !e_shift_redo_q));
     // Immediate branches (ARM B/BL, Thumb B and Bcc) get their target in
     // decode: {branch, condition, target}. A taken one fetches the target
     // in its own execute clock instead of the clock after.
@@ -851,7 +859,7 @@ module arm7tdmi_core #(
                 decode_branch={1'b1,4'hE,next+32'd2+{{20{h[10]}},h[10:0],1'b0}};
         end
     endfunction
-    wire [36:0] d_branch=decode_branch(d_word,thumb,d_half,d_next);
+    wire [36:0] d_branch=decode_branch(d_dec_word,thumb,1'b0,d_next);
     // {may_write, logical destination} of an overlap-safe instruction.
     function automatic [4:0] decode_safe_dest(input [31:0] w,input thumb_value,halfword);
         reg [15:0] h;
@@ -870,7 +878,7 @@ module arm7tdmi_core #(
                 decode_safe_dest={h[9:8]!=2'b01,h[7],h[2:0]};
         end
     endfunction
-    wire [4:0] d_safe_dest=decode_safe_dest(d_word,thumb,d_half);
+    wire [4:0] d_safe_dest=decode_safe_dest(d_dec_word,thumb,1'b0);
     // The decoding instruction's PC and its PC operand values (as execute
     // formed them from r[15]: Rn PC+8 / Thumb +4; Rm PC+12 with a
     // register-specified shift).
@@ -942,9 +950,8 @@ module arm7tdmi_core #(
         !(data_writeback && data_base_reg==4'hF);
     wire branch_fetch=exec_pending && e_branch && condition_pass(e_branch_cond,cpsr);
     wire overlap_issue=TIMED_EXECUTION && !reset && !halted &&
-        !(decode_pending && d_shift_stall) &&
         (load_fetch_ahead || branch_fetch || ((exec_pending || decode_pending) &&
-        (!exec_pending || fetched_overlap_safe) && (!decode_pending || d_safe))) &&
+        (!exec_pending || (fetched_overlap_safe && !e_shift_redo_q)) && (!decode_pending || d_safe))) &&
         !data_cycle && !block_cycle && !swap_active && !instr_fetch_pending &&
         fetch_enabled && !irq_pending && !(irq_q && !cpsr[7]) &&
         r[15][31:24]==3 && overlap_pc[31:24]==3;
@@ -1023,8 +1030,11 @@ module arm7tdmi_core #(
     // does not wait on a register-file read.
     reg block_prime;
     reg [31:0] block_wdata_q;
-    wire [3:0] block_next_index=first_reg(block_remaining & ~(16'b1 << block_reg_index));
-    wire [3:0] block_read_index=block_prime ? block_reg_index : block_next_index;
+    // The next beat's register, kept in a register (set with the first
+    // beat, advanced with each beat) instead of a priority encoder ahead of
+    // the Rd port.
+    reg [3:0] block_next_q;
+    wire [3:0] block_read_index=block_prime ? block_reg_index : block_next_q;
     wire [31:0] block_read_value=block_read_index==15 ? r[15]+(block_thumb ? 32'd4 : 32'd12) :
         block_writeback && block_read_index==block_base_reg && block_first_reg!=block_base_reg ?
         block_final_base : `GBK_RF_BLOCK;
@@ -1050,7 +1060,7 @@ module arm7tdmi_core #(
         rf_read=physical>=30 || !written[physical] ? 32'd0 : newest[physical] ? aux_value : main_value;
     endfunction
     // The Rn and Rs ports serve the decode stage.
-    wire [11:0] d_read_indices=decode_read_indices(d_word,thumb,d_half);
+    wire [11:0] d_read_indices=decode_read_indices(d_dec_word,thumb,1'b0);
     wire [4:0] rf_rn_physical=physical_from_code(rf_bank,d_read_indices[11:8]);
     wire [4:0] rf_rs_physical=physical_from_code(rf_bank,d_read_indices[3:0]);
     // Memories words 18-33 (banked SP/LR) and 35-44 (inactive R8-R12) read
@@ -1072,7 +1082,7 @@ module arm7tdmi_core #(
     wire [4:0] rf_rd_physical=state_register_access && state_banked_word ? state_physical(state_addr) :
         block_cycle && block_user_transfer ? physical_from_code(3'd0,shared_rd_index) :
         physical_from_code(rf_bank,shared_rd_index);
-    wire [4:0] fetch_rm_index=decode_rm_index(d_word,thumb,d_half);
+    wire [4:0] fetch_rm_index=decode_rm_index(d_dec_word,thumb,1'b0);
     wire [4:0] rf_rm_physical=physical_from_code(rf_bank,fetch_rm_index);
     wire [31:0] rf_rd_file=rf_read(rf_rd_physical,rf_written,rf_aux_newest,rf_main_rd[rf_rd_physical],rf_aux_rd[rf_rd_physical]);
     wire [31:0] rf_rd_value=wb_aux_en && wb_aux_phys==rf_rd_physical ? wb_aux_data :
@@ -1115,11 +1125,11 @@ module arm7tdmi_core #(
     wire [31:0] d_preshift_rn=d_read_indices[11:8]==4'hf ? d_pc_rn :
         wb_aux_en && wb_aux_phys==rf_rn_physical ? wb_aux_data :
         wb_main_en && wb_main_phys==rf_rn_physical ? wb_main_data : rf_rn_value;
-    wire [34:0] d_preshift=decode_preshift(d_word,thumb,d_half,d_preshift_rm,d_preshift_rn);
+    wire [34:0] d_preshift=decode_preshift(d_dec_word,thumb,1'b0,d_preshift_rm,d_preshift_rn);
     // Instructions whose shifted operand comes from decode; if the
     // instruction executing beside decode writes that register, decode waits
     // a clock (the value then comes from write-back).
-    wire [15:0] d_halfword=d_half ? d_word[31:16] : d_word[15:0];
+    wire [15:0] d_halfword=d_hw;
     wire d_shift_rm=!thumb && ((d_word[27:25]==3'b000 && !d_word[4]) || d_word[27:25]==3'b011);
     wire d_shift_rn=thumb && d_halfword[15:13]==3'b000 && d_halfword[12:11]!=2'b11;
     assign d_shift_stall=exec_pending && e_may_write_q &&
@@ -1723,13 +1733,13 @@ module arm7tdmi_core #(
             thumb <= 1'b0;
             data_cycle <= 1'b0;
             exec_pending <= 1'b0;exec_second <= 1'b0;load_finish <= 1'b0;load_swap_q <= 1'b0;beat_valid <= 1'b0;block_finish <= 1'b0;
-            decode_pending<=0;d_word<=0;d_half<=0;d_safe<=0;d_next<=0;pending_fetch_pc<=0;
+            decode_pending<=0;d_word<=0;d_half<=0;d_hw<=0;d_safe<=0;d_next<=0;pending_fetch_pc<=0;
             e_branch<=0;e_branch_cond<=0;
             instr_reg <= 32'b0;
 `ifdef GBK_SAVESTATE
             fetched_read_indices<=0;fetched_overlap_safe<=0;
             fetched_rm_value<=0;fetched_rm_pc<=0;fetched_rn_value<=0;fetched_rs_value<=0;thumb_instr_q<=0;
-            hz_rm<=0;hz_rn<=0;hz_rs<=0;e_dest_q<=0;e_may_write_q<=0;
+            hz_rm<=0;hz_rn<=0;hz_rs<=0;e_dest_q<=0;e_may_write_q<=0;e_shift_redo_q<=0;
 `endif
             debug_instr_reg <= 32'b0;
             debug_add_instr <= 32'b0;
@@ -1754,7 +1764,7 @@ module arm7tdmi_core #(
             block_remaining <= 16'b0;
             block_count <= 0;
             block_reg_index <= 0;
-            block_prime <= 1'b0;block_wdata_q <= 0;
+            block_prime <= 1'b0;block_wdata_q <= 0;block_next_q <= 0;
             block_addr <= 0;
             block_base <= 0;
             block_final_base <= 0;
@@ -2055,6 +2065,15 @@ module arm7tdmi_core #(
                     else write_main(beat_index,beat_data);
                 end
             end
+`ifdef GBK_SHARED_ARM_SHIFT
+            if (exec_pending && e_shift_redo_q) begin
+                // Redo clock: shift the operand written by the previous
+                // instruction (now in write-back), then execute next clock.
+                e_shift_redo_q <= 1'b0;
+                {e_shift_rrx,e_shift_cflag,e_shift_carry,e_shift_value} <=
+                    decode_preshift(instr_reg,thumb,r[15][1],e_rm_value,e_rn_value);
+            end else
+`endif
             if (exec_pending && !exec_second && execute_two_clock) begin
                 exec_second <= 1'b1;
             end else if (exec_pending && thumb && thumb_undefined) begin
@@ -2071,7 +2090,7 @@ module arm7tdmi_core #(
                 block_remaining <= thumb_instr[7:0]==0 ? 16'h8000 : {8'b0, thumb_instr[7:0]};
                 block_first_reg<=first_reg(thumb_instr[7:0]==0 ? 16'h8000 : {8'b0,thumb_instr[7:0]});
                 block_count <= count_regs({8'b0, thumb_instr[7:0]});
-                block_reg_index <= first_reg(thumb_instr[7:0]==0 ? 16'h8000 : {8'b0, thumb_instr[7:0]});
+                block_reg_index <= first_reg(thumb_instr[7:0]==0 ? 16'h8000 : {8'b0, thumb_instr[7:0]});block_next_q <= first_reg((thumb_instr[7:0]==0 ? 16'h8000 : {8'b0, thumb_instr[7:0]}) & ~(16'b1 << first_reg(thumb_instr[7:0]==0 ? 16'h8000 : {8'b0, thumb_instr[7:0]})));
                 block_base <= `GBK_RF_THUMB_IMM;
                 block_base_reg <= {1'b0, thumb_instr[10:8]};
                 block_final_base <= `GBK_RF_THUMB_IMM +
@@ -2087,7 +2106,7 @@ module arm7tdmi_core #(
                 block_remaining <= thumb_block_list==0 ? 16'h8000 : thumb_block_list;
                 block_first_reg<=first_reg(thumb_block_list==0 ? 16'h8000 : thumb_block_list);
                 block_count <= count_regs(thumb_block_list);
-                block_reg_index <= first_reg(thumb_block_list==0 ? 16'h8000 : thumb_block_list);
+                block_reg_index <= first_reg(thumb_block_list==0 ? 16'h8000 : thumb_block_list);block_next_q <= first_reg((thumb_block_list==0 ? 16'h8000 : thumb_block_list) & ~(16'b1 << first_reg(thumb_block_list==0 ? 16'h8000 : thumb_block_list)));
                 block_base <= rf_sp_value;
                 block_base_reg <= 4'd13;
                 block_final_base <= thumb_instr[11]
@@ -2439,7 +2458,7 @@ module arm7tdmi_core #(
                     block_remaining <= instr[15:0]==0 ? 16'h8000 : instr[15:0];
                     block_first_reg<=first_reg(instr[15:0]==0 ? 16'h8000 : instr[15:0]);
                     block_count <= count_regs(instr[15:0]);
-                    block_reg_index <= first_reg(instr[15:0]==0 ? 16'h8000 : instr[15:0]);
+                    block_reg_index <= first_reg(instr[15:0]==0 ? 16'h8000 : instr[15:0]);block_next_q <= first_reg((instr[15:0]==0 ? 16'h8000 : instr[15:0]) & ~(16'b1 << first_reg(instr[15:0]==0 ? 16'h8000 : instr[15:0])));
                     block_base <= `GBK_RF_RAW_RN;
                     block_base_reg <= instr[19:16];
                     block_final_base <= instr[23]
@@ -2637,6 +2656,7 @@ module arm7tdmi_core #(
             end else begin
                 block_remaining <= block_remaining & ~(16'b1 << block_reg_index);
                 block_reg_index <= first_reg(block_remaining & ~(16'b1 << block_reg_index));
+                block_next_q <= first_reg(block_remaining & ~(16'b1 << block_reg_index) & ~(16'b1 << block_next_q));
                 block_addr <= block_addr + 4;
             end
         end else if (bus_ready && data_cycle && swap_active && !swap_write_phase) begin
@@ -2682,7 +2702,7 @@ module arm7tdmi_core #(
             fetched_overlap_safe<=d_safe;
 `ifdef GBK_SAVESTATE
             fetched_read_indices<=d_read_indices;
-            thumb_instr_q<=d_half ? d_word[31:16] : d_word[15:0];
+            thumb_instr_q<=d_hw;
             fetched_rm_value<=fetch_rm_index[3:0]==4'hf ? d_pc_rm : wb_forward(rf_rm_physical,rf_rm_value);
             fetched_rn_value<=d_read_indices[11:8]==4'hf ? d_pc_rn : wb_forward(rf_rn_physical,rf_rn_value);
             fetched_rs_value<=wb_forward(rf_rs_physical,rf_rs_value);
@@ -2694,6 +2714,7 @@ module arm7tdmi_core #(
             e_dest_q<=d_safe_dest[3:0];e_may_write_q<=d_safe && d_safe_dest[4];
 `ifdef GBK_SHARED_ARM_SHIFT
             {e_shift_rrx,e_shift_cflag,e_shift_carry,e_shift_value}<=d_preshift;
+            e_shift_redo_q<=d_shift_stall;
 `endif
             fetched_rm_pc<=fetch_rm_index==15;
 `endif
@@ -2711,12 +2732,15 @@ module arm7tdmi_core #(
             // the vector word and must not be executed with PC=00000018.
             if(!(irq_pending && instr_fetch_pending))begin
                 d_word<=fetch_rdata;d_half<=fetch_pc[1];
+                d_hw<=fetch_pc[1] ? fetch_rdata[31:16] : fetch_rdata[15:0];
                 d_safe<=decode_overlap_safe(fetch_rdata,thumb,fetch_pc[1]);
                 d_next<=fetch_pc+(thumb ? 32'd2 : 32'd4);
                 decode_pending<=1;
             end
         end
 `ifdef GBK_SIM
+        if(reset===1'b0 && block_cycle===1'b1 && block_next_q!==first_reg(block_remaining & ~(16'b1 << block_reg_index)))
+            $fatal(1,"registered next block index %0d differs from %0d",block_next_q,first_reg(block_remaining & ~(16'b1 << block_reg_index)));
         if(reset===1'b0 && !halted && bus_valid===1'b1 && block_cycle===1'b1 && block_load===1'b0 && block_prime===1'b0 &&
            block_wdata_q!==(block_reg_index==15 ? r[15]+(block_thumb ? 32'd4 : 32'd12) :
                block_writeback && block_reg_index==block_base_reg && block_first_reg!=block_base_reg ? block_final_base :
