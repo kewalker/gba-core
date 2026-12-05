@@ -2488,38 +2488,16 @@ module arm7tdmi_core #(
             load_swap_q <= swap_active;data_cycle <= 1'b0;
             if(swap_active)begin swap_active<=0;swap_write_phase<=0; end
         end else if (bus_ready && data_cycle) begin
-            load_finish <= 1'b0;
-            if(load_finish && load_swap_q)data_byte <= 1'b0;
-            // Timed: loads write from their registered completion clock and
-            // stores write their base back at execute, so no register write
-            // here depends on this clock's bus response.
-            if (data_load && (!TIMED_EXECUTION || load_finish)) begin
-                if (data_byte && load_rd != 4'hF)
-                    write_main(load_rd,data_signed
-                        ? {{24{load_bus_data[(load_lo * 8) + 7]}}, load_bus_data[(load_lo * 8) +: 8]}
-                        : (load_bus_data >> (load_lo * 8)) & 32'h000000ff);
-                // ARM7TDMI odd-address halfword loads: LDRH returns the
-                // aligned halfword rotated right by 8, and LDRSH loads the
-                // addressed byte sign-extended (as LDRSB).
-                else if (data_half && load_rd != 4'hF)
-                    write_main(load_rd,data_signed
-                        ? (load_lo[0] ? {{24{load_half_word[15]}}, load_half_word[15:8]} :
-                                         {{16{load_half_word[15]}}, load_half_word})
-                        : (load_lo[0] ? {load_half_word[7:0], 16'd0, load_half_word[15:8]} :
-                                         {16'd0, load_half_word}));
-                else if (load_rd != 4'hF)
-                    write_main(load_rd,load_word_data);
-            end
-            if (data_load && load_rd == 4'hF)
-                r[15] <= {load_word_data[31:2], 2'b00};
-            else
-                r[15] <= r[15] + (data_thumb ? 2 : 4);
-                if (data_writeback && (!TIMED_EXECUTION || load_finish))
-                    write_aux(data_base_reg,TIMED_EXECUTION ? transfer_writeback : alu_result);
+            // Store completion. Loads (and SWP's final phase) complete in the
+            // load_finish branch, so no register-file write depends on this
+            // clock's bus response in timed execution.
+            r[15] <= r[15] + (data_thumb ? 2 : 4);
+            if (data_writeback) begin
+                if (!TIMED_EXECUTION) write_aux(data_base_reg,alu_result);
                 // A timed store with PC as written-back base keeps that write
                 // for completion; it only loads the PC flip-flops.
-                else if (TIMED_EXECUTION && data_writeback && data_base_reg==4'hF)
-                    r[15] <= transfer_writeback;
+                else if (data_base_reg==4'hF) r[15] <= transfer_writeback;
+            end
             data_cycle <= 1'b0;
             if(swap_active)begin swap_active<=0;swap_write_phase<=0;data_byte<=0;end
             data_load <= 1'b0;
