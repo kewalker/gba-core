@@ -34,7 +34,11 @@
 `endif
 module arm7tdmi_core #(
     parameter logic [31:0] RESET_PC = 32'h00000000,
-    parameter bit TIMED_EXECUTION=0
+    parameter bit TIMED_EXECUTION=0,
+    // 1: instruction fetches capture bus_fetch_rdata, the memory word before
+    // the bus's data-read adjustments (open bus, BIOS protection), which
+    // apply to data reads only. 0: fetches use bus_rdata (standalone use).
+    parameter bit FETCH_DATA_PORT=0
 ) (
     input  logic        clk,
     input  logic        reset,
@@ -65,6 +69,7 @@ module arm7tdmi_core #(
     output logic [31:0] bus_addr,
     output logic [31:0] bus_wdata,
     input  logic [31:0] bus_rdata,
+    input  wire  [31:0] bus_fetch_rdata,
     input  logic        bus_ready,
     input  logic        irq,
     output logic [31:0] debug_pc,
@@ -130,6 +135,7 @@ module arm7tdmi_core #(
     // Captured on the response; register writes use only the registered
     // copy, so no path runs from the bus response into a write.
     wire [31:0] load_capture_data=swap_active && swap_write_phase ? swap_result : bus_rdata;
+    wire [31:0] fetch_rdata=FETCH_DATA_PORT ? bus_fetch_rdata : bus_rdata;
     wire [31:0] load_bus_data=load_q;
     wire [1:0] load_lo=load_lo_q;
     // The aligned halfword containing the address.
@@ -2532,8 +2538,8 @@ module arm7tdmi_core #(
             // A response to a fetch issued before IRQ became pending is not
             // the vector word and must not be executed with PC=00000018.
             if(!(irq_pending && instr_fetch_pending))begin
-                d_word<=bus_rdata;d_half<=fetch_pc[1];
-                d_safe<=decode_overlap_safe(bus_rdata,thumb,fetch_pc[1]);
+                d_word<=fetch_rdata;d_half<=fetch_pc[1];
+                d_safe<=decode_overlap_safe(fetch_rdata,thumb,fetch_pc[1]);
                 d_next<=fetch_pc+(thumb ? 32'd2 : 32'd4);
                 decode_pending<=1;
             end
