@@ -136,7 +136,7 @@
     },
     {
       "path": "scripts/timing/check-savestate-crossing-timing.tcl",
-      "sha256": "1d74fc70187d3f56defb54dff4c12bf30b0489a0d29046b61316e5d3488581ab"
+      "sha256": "87ccc4f640dd98b50a32886349c57b7cd5a80c97a47730c3e1e68e9754c77eb9"
     },
     {
       "path": "scripts/timing/check-savestate-video-timing.tcl",
@@ -160,7 +160,7 @@
     },
     {
       "path": "scripts/timing/check-fast-clock-timing.tcl",
-      "sha256": "8e3640a1d96be8de4b08916b39c64074e3b28e8e89c9cfd659600cad41ba6103"
+      "sha256": "428a811445a8fe708a514380e62e5045e9fbcb633cef3b185a262334f269f66c"
     },
     {
       "path": "scripts/timing/check-audio-crossing-timing.tcl",
@@ -200,7 +200,7 @@
     },
     {
       "path": "scripts/timing/check-fast-forward-timing.tcl",
-      "sha256": "7aaa37cf7b9f6a440d0917a415f142bf3982c3af3e5bb950d3fe699e88b39d06"
+      "sha256": "16742b2aee52a8e57d4233e12edaeecd8603f7364cc1bba7a243fdf3f6dea050"
     },
     {
       "path": "scripts/timing/check-cpu-overlap-timing.tcl",
