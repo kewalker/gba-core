@@ -383,6 +383,7 @@ module arm7tdmi_core #(
         reg left,rrx,big,zero;
         reg [4:0] n,r;
         reg [31:0] rot,keep,fill,result;
+        reg [63:0] rot64;
         reg carry_out;
         begin
             left=kind==0;
@@ -392,8 +393,9 @@ module arm7tdmi_core #(
             rrx=!register_count && zero && kind==3;
             n=amount[4:0];
             r=left ? 5'd0-n : n;
-            rot=(value >> r) | (value << (6'd32-{1'b0,r}));
-            if(r==0)rot=value;
+            // One barrel: the low word of the doubled value shifted right.
+            rot64={value,value} >> r;
+            rot=rot64[31:0];
             // keep: result bits that come from the rotate (not vacated).
             keep=left ? (32'hffffffff << n) : (32'hffffffff >> n);
             fill=kind==2 ? {32{value[31]}} : 32'd0;
@@ -2102,7 +2104,7 @@ module arm7tdmi_core #(
                 block_remaining <= thumb_instr[7:0]==0 ? 16'h8000 : {8'b0, thumb_instr[7:0]};
                 block_first_reg<=first_reg(thumb_instr[7:0]==0 ? 16'h8000 : {8'b0,thumb_instr[7:0]});
                 block_count <= count_regs({8'b0, thumb_instr[7:0]});
-                block_reg_index <= first_reg(thumb_instr[7:0]==0 ? 16'h8000 : {8'b0, thumb_instr[7:0]});block_next_q <= first_reg((thumb_instr[7:0]==0 ? 16'h8000 : {8'b0, thumb_instr[7:0]}) & ~(16'b1 << first_reg(thumb_instr[7:0]==0 ? 16'h8000 : {8'b0, thumb_instr[7:0]})));
+                block_reg_index <= first_reg(thumb_instr[7:0]==0 ? 16'h8000 : {8'b0, thumb_instr[7:0]});block_next_q <= first_reg((thumb_instr[7:0]==0 ? 16'h8000 : {8'b0, thumb_instr[7:0]}) & ((thumb_instr[7:0]==0 ? 16'h8000 : {8'b0, thumb_instr[7:0]}) - 16'd1));
                 block_base <= `GBK_RF_THUMB_IMM;
                 block_base_reg <= {1'b0, thumb_instr[10:8]};
                 block_final_base <= `GBK_RF_THUMB_IMM +
@@ -2118,7 +2120,7 @@ module arm7tdmi_core #(
                 block_remaining <= thumb_block_list==0 ? 16'h8000 : thumb_block_list;
                 block_first_reg<=first_reg(thumb_block_list==0 ? 16'h8000 : thumb_block_list);
                 block_count <= count_regs(thumb_block_list);
-                block_reg_index <= first_reg(thumb_block_list==0 ? 16'h8000 : thumb_block_list);block_next_q <= first_reg((thumb_block_list==0 ? 16'h8000 : thumb_block_list) & ~(16'b1 << first_reg(thumb_block_list==0 ? 16'h8000 : thumb_block_list)));
+                block_reg_index <= first_reg(thumb_block_list==0 ? 16'h8000 : thumb_block_list);block_next_q <= first_reg((thumb_block_list==0 ? 16'h8000 : thumb_block_list) & ((thumb_block_list==0 ? 16'h8000 : thumb_block_list) - 16'd1));
                 block_base <= rf_sp_value;
                 block_base_reg <= 4'd13;
                 block_final_base <= thumb_instr[11]
@@ -2470,7 +2472,7 @@ module arm7tdmi_core #(
                     block_remaining <= instr[15:0]==0 ? 16'h8000 : instr[15:0];
                     block_first_reg<=first_reg(instr[15:0]==0 ? 16'h8000 : instr[15:0]);
                     block_count <= count_regs(instr[15:0]);
-                    block_reg_index <= first_reg(instr[15:0]==0 ? 16'h8000 : instr[15:0]);block_next_q <= first_reg((instr[15:0]==0 ? 16'h8000 : instr[15:0]) & ~(16'b1 << first_reg(instr[15:0]==0 ? 16'h8000 : instr[15:0])));
+                    block_reg_index <= first_reg(instr[15:0]==0 ? 16'h8000 : instr[15:0]);block_next_q <= first_reg((instr[15:0]==0 ? 16'h8000 : instr[15:0]) & ((instr[15:0]==0 ? 16'h8000 : instr[15:0]) - 16'd1));
                     block_base <= `GBK_RF_RAW_RN;
                     block_base_reg <= instr[19:16];
                     block_final_base <= instr[23]
