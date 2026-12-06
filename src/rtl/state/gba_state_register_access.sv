@@ -36,7 +36,7 @@ module gba_state_register_access #(
     localparam IDLE=0,ACCESS=1,RESPONSE=2,SHIFT=3,LOOKUP=4;
     localparam WAIT_BITS=TIMEOUT_CYCLES>1 ? $clog2(TIMEOUT_CYCLES) : 1;
     reg [2:0] phase=IDLE;
-    reg writing=0,settled=0;
+    reg writing=0,settled=0,settling=0;
     // Validity captured in the settled access window. A write pulse leaves
     // registers only (valid one clock earlier); the access completes when
     // the target is still valid, so a write whose target dropped valid that
@@ -181,7 +181,7 @@ module gba_state_register_access #(
 `else
             register_addr<=lookup;
 `endif
-            settled<=0;
+            settled<=0;settling<=0;
             if(cancel || !held)begin response_error<=1;phase<=RESPONSE;end
             else phase<=ACCESS;
         end
@@ -195,6 +195,7 @@ module gba_state_register_access #(
 `endif
                 )response_rdata<=register_rdata;
             if(cancel || !held)begin response_error<=1;phase<=RESPONSE;end
+            else if(!settling)settling<=1;
             else if(!settled)settled<=1;
 `ifdef GBK_STATE_SERIAL
             else if(register_valid && width!=0)begin count<=0;phase<=SHIFT;end

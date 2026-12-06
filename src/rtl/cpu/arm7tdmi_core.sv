@@ -622,7 +622,13 @@ module arm7tdmi_core #(
     reg [6:0] restore_window_pending;
     reg restore_flush;
     wire restore_flushing=restore_flush && restore_window_pending!=0;
-    assign state_valid=state_quiescent && state_addr<45 && !restore_flushing;
+    wire state_valid_now=state_quiescent && state_addr<45 && !restore_flushing;
+    // The read word is registered (state_rdata below); valid waits until
+    // the address has been held for a clock, so it covers the registered
+    // word. Writes and ring rotations use the live condition.
+    reg [5:0] state_addr_q=0;
+    always @(posedge clk) state_addr_q<=state_addr;
+    assign state_valid=state_valid_now && state_addr==state_addr_q;
     wire fetch_enabled=(!TIMED_EXECUTION || execution_enable) && !state_hold;
 `else
     wire fetch_enabled=!TIMED_EXECUTION || execution_enable;
@@ -639,32 +645,44 @@ module arm7tdmi_core #(
     // CPU section v1: 45 little-endian words; see savestate implementation plan.
     // Transient execution state is drained, diagnostic history is not guest state.
 `ifdef GBK_STATE_SERIAL
-    wire state_in=state_restore ? state_wdata[0] : state_rdata[0];
 `endif
+    reg [31:0] state_rdata_live;
     always @* begin
-        state_rdata=0;
+        state_rdata_live=0;
         // Borrow the ordinary Rn read selector while execution is quiescent.
         // PC is read directly because the execution port adds its pipeline bias.
-        if(state_valid && state_addr<15)state_rdata=shared_raw_rd;
-        else if(state_valid) case(state_addr)
-            6'd15:state_rdata=r[15];
-            6'd16:state_rdata=cpsr;
-            6'd17:state_rdata={30'd0,irq_pending,thumb};
+        if(state_valid_now && state_addr<15)state_rdata_live=shared_raw_rd;
+        else if(state_valid_now) case(state_addr)
+            6'd15:state_rdata_live=r[15];
+            6'd16:state_rdata_live=cpsr;
+            6'd17:state_rdata_live={30'd0,irq_pending,thumb};
             // Banked SP/LR words read their physical slots (the Rd port).
             6'd18,6'd19,6'd20,6'd21,6'd23,6'd24,6'd26,6'd27,6'd29,6'd30,6'd32,6'd33:
 `ifdef GBK_STATE_SERIAL
-                state_rdata={31'd0,rf_rd_value[0]};
+                state_rdata_live={31'd0,rf_rd_value[0]};
 `else
-                state_rdata=rf_rd_value;
+                state_rdata_live=rf_rd_value;
 `endif
-            6'd22:state_rdata=svc_spsr; 6'd25:state_rdata=irq_spsr; 6'd28:state_rdata=und_spsr;
-            6'd31:state_rdata=fiq_spsr; 6'd34:state_rdata=abt_spsr;
+            6'd22:state_rdata_live=svc_spsr; 6'd25:state_rdata_live=irq_spsr; 6'd28:state_rdata_live=und_spsr;
+            6'd31:state_rdata_live=fiq_spsr; 6'd34:state_rdata_live=abt_spsr;
             // Inactive R8-R12 bank: user words in FIQ, FIQ words otherwise.
-            6'd35,6'd36,6'd37,6'd38,6'd39:state_rdata=cpsr[4:0]==5'h11 ? rf_rd_value : 32'd0;
-            6'd40,6'd41,6'd42,6'd43,6'd44:state_rdata=cpsr[4:0]!=5'h11 ? rf_rd_value : 32'd0;
-            default:state_rdata=0;
+            6'd35,6'd36,6'd37,6'd38,6'd39:state_rdata_live=cpsr[4:0]==5'h11 ? rf_rd_value : 32'd0;
+            6'd40,6'd41,6'd42,6'd43,6'd44:state_rdata_live=cpsr[4:0]!=5'h11 ? rf_rd_value : 32'd0;
+            default:state_rdata_live=0;
         endcase
     end
+`ifdef GBK_STATE_SERIAL
+    // A banked SP/LR ring rotates through write-back: after a rotating
+    // clock its next bit 0 is this clock's bit 1.
+    wire state_ring_rotate=state_shift && state_valid_now && state_banked_word && state_addr<6'd34 &&
+        !(state_restore && (rf_rd_physical==physical_from_code(rf_bank,4'd13) || rf_rd_physical==physical_from_code(rf_bank,4'd14)));
+    reg [31:0] state_rdata_q=0;
+    always @(posedge clk) state_rdata_q<=state_ring_rotate ? {31'd0,rf_rd_value[1]} : state_rdata_live;
+`else
+    reg [31:0] state_rdata_q=0;
+    always @(posedge clk) state_rdata_q<=state_rdata_live;
+`endif
+    always @* state_rdata=state_rdata_q;
 `endif
 
     function automatic [2:0] multiply_cycles(input [31:0] value,input signed_termination);
@@ -1901,10 +1919,10 @@ module arm7tdmi_core #(
             // A second general-register write network wastes logic and routing.
             // R0-R7 do not depend on the mode. R8-R14 wait in restore_window
             // until CPSR (word 16) is restored, then go to that mode's slots.
-            if(state_write && state_valid && state_addr<8)write_main_physical(5'(state_addr),state_wdata);
-            else if(state_write && state_valid && state_addr<15)begin
+            if(state_write && state_valid_now && state_addr<8)write_main_physical(5'(state_addr),state_wdata);
+            else if(state_write && state_valid_now && state_addr<15)begin
                 restore_window[state_addr-6'd8]<=state_wdata;restore_window_pending[state_addr-6'd8]<=1;
-            end else if(state_write && state_valid) case(state_addr)
+            end else if(state_write && state_valid_now) case(state_addr)
                 6'd15:r[15]<=state_wdata;
                 6'd16:begin cpsr<=state_wdata;rf_bank_next=bank_code(state_wdata[4:0]);restore_flush<=1; end
                 6'd17:begin thumb<=state_wdata[0];irq_pending<=state_wdata[1];end
@@ -1927,8 +1945,7 @@ module arm7tdmi_core #(
 `ifdef GBK_STATE_SERIAL
             // Banked SP/LR rings rotate their slot one bit per shift. A
             // restore leaves the current mode's slots to words 13/14.
-            if(state_shift && state_valid && state_banked_word && state_addr<6'd34 &&
-               !(state_restore && (rf_rd_physical==rf_sp_physical || rf_rd_physical==rf_lr_physical)))
+            if(state_ring_rotate)
                 write_main_physical(rf_rd_physical,{state_restore ? state_wdata[0] : rf_rd_value[0],rf_rd_value[31:1]});
 `endif
             // Move restored R8-R14 into the restored mode, one per clock.
