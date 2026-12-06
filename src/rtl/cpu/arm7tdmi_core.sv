@@ -847,6 +847,9 @@ module arm7tdmi_core #(
     reg [15:0] d_hw;
     // Selected at fetch (Thumb: the halfword in the low half).
     reg [31:0] d_dec_word;
+    // Its Rn/Rm/Rs indices, decoded at fetch: the decode read ports address
+    // the register file from this register.
+    reg [11:0] d_idx;
     reg d_half,d_safe;
     // Decode advances into an empty execute stage, or alongside an
     // overlap-safe instruction, which retires in this clock with no bus cycle.
@@ -1072,7 +1075,7 @@ module arm7tdmi_core #(
         rf_read=physical>=30 || !written[physical] ? 32'd0 : newest[physical] ? aux_value : main_value;
     endfunction
     // The Rn and Rs ports serve the decode stage.
-    wire [11:0] d_read_indices=decode_read_indices(d_dec_word,thumb,1'b0);
+    wire [11:0] d_read_indices=d_idx;
     wire [4:0] rf_rn_physical=physical_from_code(rf_bank,d_read_indices[11:8]);
     wire [4:0] rf_rs_physical=physical_from_code(rf_bank,d_read_indices[3:0]);
     // Memories words 18-33 (banked SP/LR) and 35-44 (inactive R8-R12) read
@@ -1094,7 +1097,7 @@ module arm7tdmi_core #(
     wire [4:0] rf_rd_physical=state_register_access && state_banked_word ? state_physical(state_addr) :
         block_cycle && block_user_transfer ? physical_from_code(3'd0,shared_rd_index) :
         physical_from_code(rf_bank,shared_rd_index);
-    wire [4:0] fetch_rm_index=decode_rm_index(d_dec_word,thumb,1'b0);
+    wire [4:0] fetch_rm_index={1'b0,d_idx[7:4]};
     wire [4:0] rf_rm_physical=physical_from_code(rf_bank,fetch_rm_index);
     wire [31:0] rf_rd_file=rf_read(rf_rd_physical,rf_written,rf_aux_newest,rf_main_rd[rf_rd_physical],rf_aux_rd[rf_rd_physical]);
     wire [31:0] rf_rd_value=wb_aux_en && wb_aux_phys==rf_rd_physical ? wb_aux_data :
@@ -1748,7 +1751,7 @@ module arm7tdmi_core #(
             thumb <= 1'b0;
             data_cycle <= 1'b0;
             exec_pending <= 1'b0;exec_second <= 1'b0;load_finish <= 1'b0;load_swap_q <= 1'b0;beat_valid <= 1'b0;block_finish <= 1'b0;
-            decode_pending<=0;d_word<=0;d_half<=0;d_hw<=0;d_dec_word<=0;d_safe<=0;d_next<=0;pending_fetch_pc<=0;
+            decode_pending<=0;d_word<=0;d_half<=0;d_hw<=0;d_dec_word<=0;d_idx<=0;d_safe<=0;d_next<=0;pending_fetch_pc<=0;
             e_branch<=0;e_branch_cond<=0;
             instr_reg <= 32'b0;
 `ifdef GBK_SAVESTATE
@@ -2748,12 +2751,15 @@ module arm7tdmi_core #(
                 d_word<=fetch_rdata;d_half<=fetch_pc[1];
                 d_hw<=fetch_pc[1] ? fetch_rdata[31:16] : fetch_rdata[15:0];
                 d_dec_word<=thumb ? {16'd0,fetch_pc[1] ? fetch_rdata[31:16] : fetch_rdata[15:0]} : fetch_rdata;
+                d_idx<=decode_read_indices(thumb ? {16'd0,fetch_pc[1] ? fetch_rdata[31:16] : fetch_rdata[15:0]} : fetch_rdata,thumb,1'b0);
                 d_safe<=decode_overlap_safe(fetch_rdata,thumb,fetch_pc[1]);
                 d_next<=fetch_pc+(thumb ? 32'd2 : 32'd4);
                 decode_pending<=1;
             end
         end
 `ifdef GBK_SIM
+        if(reset===1'b0 && decode_advance===1'b1 && d_idx!==decode_read_indices(d_dec_word,thumb,1'b0))
+            $fatal(1,"registered decode indices %h differ from %h",d_idx,decode_read_indices(d_dec_word,thumb,1'b0));
         if(reset===1'b0 && block_cycle===1'b1 && block_next_q!==first_reg(block_remaining & ~(16'b1 << block_reg_index)))
             $fatal(1,"registered next block index %0d differs from %0d",block_next_q,first_reg(block_remaining & ~(16'b1 << block_reg_index)));
         if(reset===1'b0 && !halted && bus_valid===1'b1 && block_cycle===1'b1 && block_load===1'b0 && block_prime===1'b0 &&
