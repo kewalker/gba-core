@@ -1129,13 +1129,23 @@ module arm7tdmi_core #(
     wire [31:0] rf_rn_value=rf_port(d_read_indices[11:8],logical_live,logical_aux,rf_rn_main_word,rf_rn_aux_word);
     wire [31:0] rf_rs_value=rf_port(d_read_indices[3:0],logical_live,logical_aux,rf_main_rs[rf_rs_physical],rf_aux_rs[rf_rs_physical]);
     wire [31:0] rf_rm_value=rf_port(fetch_rm_index[3:0],logical_live,logical_aux,rf_rm_main_word,rf_rm_aux_word);
-    wire [4:0] rf_sp_physical=physical_from_code(rf_bank,4'd13),rf_lr_physical=physical_from_code(rf_bank,4'd14);
-    wire [31:0] rf_sp_file=rf_port(4'd13,logical_live,logical_aux,rf_main_sp[rf_sp_physical],rf_aux_sp[rf_sp_physical]);
-    wire [31:0] rf_lr_file=rf_port(4'd14,logical_live,logical_aux,rf_main_lr[rf_lr_physical],rf_aux_lr[rf_lr_physical]);
-    assign rf_sp_value=wb_aux_en && wb_aux_phys==rf_sp_physical ? wb_aux_data :
-        wb_main_en && wb_main_phys==rf_sp_physical ? wb_main_data : rf_sp_file;
-    assign rf_lr_value=wb_aux_en && wb_aux_phys==rf_lr_physical ? wb_aux_data :
-        wb_main_en && wb_main_phys==rf_lr_physical ? wb_main_data : rf_lr_file;
+    // SP/LR ports. Their physical indices and their write-back hits are
+    // registered from the next bank code and the next write-back stage, so
+    // each port is an AND-OR of register selects and data: pending aux
+    // write, pending main write, then the file (an unwritten register is 0).
+    reg [4:0] sp_phys_q=0,lr_phys_q=0;
+    reg wb_aux_sp_q=0,wb_main_sp_q=0,wb_aux_lr_q=0,wb_main_lr_q=0;
+    wire [4:0] rf_sp_physical=sp_phys_q,rf_lr_physical=lr_phys_q;
+    wire sp_file=!wb_aux_sp_q && !wb_main_sp_q && logical_live[13];
+    wire lr_file=!wb_aux_lr_q && !wb_main_lr_q && logical_live[14];
+    assign rf_sp_value=({32{wb_aux_sp_q}} & wb_aux_data) |
+        ({32{!wb_aux_sp_q && wb_main_sp_q}} & wb_main_data) |
+        ({32{sp_file && logical_aux[13]}} & rf_aux_sp[sp_phys_q]) |
+        ({32{sp_file && !logical_aux[13]}} & rf_main_sp[sp_phys_q]);
+    assign rf_lr_value=({32{wb_aux_lr_q}} & wb_aux_data) |
+        ({32{!wb_aux_lr_q && wb_main_lr_q}} & wb_main_data) |
+        ({32{lr_file && logical_aux[14]}} & rf_aux_lr[lr_phys_q]) |
+        ({32{lr_file && !logical_aux[14]}} & rf_main_lr[lr_phys_q]);
 `ifdef GBK_SHARED_ARM_SHIFT
     // Operands as execute formed them: load/store offsets take Rm=PC raw.
     wire d_rm_raw_pc=!thumb && d_word[27:26]==2'b01;
@@ -1210,6 +1220,9 @@ module arm7tdmi_core #(
             end
             d_rm_phys=physical_from_code(rf_bank,d_idx[7:4]);
             d_rn_phys=physical_from_code(rf_bank,d_idx[11:8]);
+            sp_phys_q=physical_from_code(rf_bank,4'd13);lr_phys_q=physical_from_code(rf_bank,4'd14);
+            wb_main_sp_q=wb_main_en && wb_main_phys==sp_phys_q;wb_aux_sp_q=wb_aux_en && wb_aux_phys==sp_phys_q;
+            wb_main_lr_q=wb_main_en && wb_main_phys==lr_phys_q;wb_aux_lr_q=wb_aux_en && wb_aux_phys==lr_phys_q;
         end
     endtask
     wire [31:0] sim_bank[0:29];
@@ -2787,6 +2800,10 @@ module arm7tdmi_core #(
             end
         end
 `ifdef GBK_SIM
+        if(reset===1'b0 && (sp_phys_q!==physical_from_code(rf_bank,4'd13) || lr_phys_q!==physical_from_code(rf_bank,4'd14) ||
+            wb_main_sp_q!==(wb_main_en && wb_main_phys==sp_phys_q) || wb_aux_sp_q!==(wb_aux_en && wb_aux_phys==sp_phys_q) ||
+            wb_main_lr_q!==(wb_main_en && wb_main_phys==lr_phys_q) || wb_aux_lr_q!==(wb_aux_en && wb_aux_phys==lr_phys_q)))
+            $fatal(1,"registered SP/LR selects differ (bank %0d sp %0d lr %0d)",rf_bank,sp_phys_q,lr_phys_q);
         if(reset===1'b0 && (d_rm_phys!==physical_from_code(rf_bank,d_idx[7:4]) || d_rn_phys!==physical_from_code(rf_bank,d_idx[11:8])))
             $fatal(1,"registered decode physical indices %0d/%0d differ from bank %0d indices %h",d_rm_phys,d_rn_phys,rf_bank,d_idx);
         if(reset===1'b0 && decode_advance===1'b1 && d_idx!==decode_read_indices(d_dec_word,thumb,1'b0))
@@ -2836,12 +2853,18 @@ module arm7tdmi_core #(
             wb_main_phys<=main_write_physical;wb_main_idx<=main_write_index;wb_main_data<=main_write_data;
             wb_aux_en<=aux_write_enable && aux_write_physical<30;
             wb_aux_phys<=aux_write_physical;wb_aux_data<=aux_write_data;
+            wb_main_sp_q<=main_write_enable && main_write_physical<30 && main_write_physical==physical_from_code(rf_bank_next,4'd13);
+            wb_aux_sp_q<=aux_write_enable && aux_write_physical<30 && aux_write_physical==physical_from_code(rf_bank_next,4'd13);
+            wb_main_lr_q<=main_write_enable && main_write_physical<30 && main_write_physical==physical_from_code(rf_bank_next,4'd14);
+            wb_aux_lr_q<=aux_write_enable && aux_write_physical<30 && aux_write_physical==physical_from_code(rf_bank_next,4'd14);
         end else begin
             written_next=0;newest_next=0;
             wb_main_en<=0;wb_aux_en<=0;
+            wb_main_sp_q<=0;wb_aux_sp_q<=0;wb_main_lr_q<=0;wb_aux_lr_q<=0;
         end
         rf_written<=written_next;rf_aux_newest<=newest_next;rf_bank<=rf_bank_next;
         d_rm_phys<=physical_from_code(rf_bank_next,d_idx_next[7:4]);
+        sp_phys_q<=physical_from_code(rf_bank_next,4'd13);lr_phys_q<=physical_from_code(rf_bank_next,4'd14);
         d_rn_phys<=physical_from_code(rf_bank_next,d_idx_next[11:8]);
         for(integer i=0;i<15;i=i+1) begin
             logical_live[i]<=written_next[physical_from_code(rf_bank_next,4'(i))];
