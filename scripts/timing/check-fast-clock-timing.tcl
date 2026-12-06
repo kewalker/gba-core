@@ -22,9 +22,9 @@ foreach_in_collection clock [get_clocks *] {
 if {$cpu_clock eq "" || $video_clock eq ""} {error "Missing independent CPU or video clock"}
 set cpu_period [get_clock_info -period [get_clocks $cpu_clock]]
 set video_period [get_clock_info -period [get_clocks $video_clock]]
-# TimeQuest reports periods rounded to 1 ps. Allow their accumulated
+# TimeQuest reports periods truncated to 1 ps. Allow their accumulated
 # rounding across the 65:12 ratio while checking the expected frequency.
-if {abs($cpu_period*65.0-$video_period*12.0)>0.05 || abs($cpu_period-15.024038)>0.01} {
+if {abs($cpu_period*65.0-$video_period*12.0)>0.1 || abs($cpu_period-15.024038)>0.01} {
     error "Unexpected CPU/video frequencies or ratio: CPU=$cpu_period video=$video_period"
 }
 set corner 0

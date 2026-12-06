@@ -160,7 +160,7 @@
     },
     {
       "path": "scripts/timing/check-fast-clock-timing.tcl",
-      "sha256": "428a811445a8fe708a514380e62e5045e9fbcb633cef3b185a262334f269f66c"
+      "sha256": "9c11edc98376b55aa934ee11f83b26baa1af1de6ba53c7a7bb33241db1156069"
     },
     {
       "path": "scripts/timing/check-audio-crossing-timing.tcl",
