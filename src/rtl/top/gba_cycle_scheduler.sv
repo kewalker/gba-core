@@ -155,6 +155,29 @@ module gba_cycle_scheduler #(
     wire prefetch_flush=refill_pending || (cpu_exec_q && cpu_refill_q) || cpu_irq_q || dma_active;
     wire [5:0] prefetch_opportunity=(cpu_access && !cpu_code_q && cpu_addr_q[27:24]<8 ? ordinary_cpu_bus_charge : 6'd0)+
         (cpu_exec_q && !cpu_refill_q ? {2'd0,cpu_internal_cycles_q} : 6'd0);
+    // Second accounting stage: the access's ordinary charge and the prefetch
+    // model's inputs are registered, and the model runs a clock later, so
+    // address decode, bus-cycle and prefetch arithmetic are not one clock.
+    reg stage_b_code,stage_b_data,stage_b_word,stage_b_flush,stage_b_valid;
+    reg [31:0] stage_b_addr;
+    reg [5:0] stage_b_ordinary,stage_b_opportunity,stage_b_internal;
+    always @(posedge clk) begin
+`ifdef GBK_SAVESTATE
+        if(reset || state_frozen) begin
+`else
+        if(reset) begin
+`endif
+            stage_b_code<=0;stage_b_data<=0;stage_b_flush<=0;stage_b_valid<=0;
+            stage_b_ordinary<=0;stage_b_opportunity<=0;stage_b_internal<=0;
+        end else begin
+            stage_b_code<=cpu_access && cpu_code_q;stage_b_data<=cpu_access && !cpu_code_q;
+            stage_b_flush<=prefetch_flush;stage_b_ordinary<=ordinary_cpu_bus_charge;
+            stage_b_opportunity<=prefetch_opportunity;
+            stage_b_internal<=cpu_exec_q ? {2'd0,cpu_internal_cycles_q}-(cpu_refill_q ? 6'd2 : 6'd0) : 6'd0;
+            stage_b_valid<=cpu_inflight;
+        end
+        stage_b_addr<=cpu_addr_q;stage_b_word<=access_size==2;
+    end
     gba_gamepak_prefetch prefetch(.clk,.reset,
 `ifdef GBK_SAVESTATE
         .hold(state_frozen),.restore_low(state_write && state_valid && state_addr==2),
@@ -162,22 +185,32 @@ module gba_cycle_scheduler #(
 `else
         .hold(1'b0),.restore_low(1'b0),.restore_high(1'b0),.restore_data(32'd0),
 `endif
-        .state_bits(prefetch_state),.waitcnt,.flush(prefetch_flush),
-        .code_access(cpu_access && cpu_code_q),.data_access(cpu_access && !cpu_code_q),.address(cpu_addr_q),
-        .word_access(access_size==2),.ordinary_charge(ordinary_cpu_bus_charge),
-        .opportunity(prefetch_opportunity),.charge(cpu_bus_charge));
+        .state_bits(prefetch_state),.waitcnt,.flush(stage_b_flush),
+        .code_access(stage_b_code),.data_access(stage_b_data),.address(stage_b_addr),
+        .word_access(stage_b_word),.ordinary_charge(stage_b_ordinary),
+        .opportunity(stage_b_opportunity),.charge(cpu_bus_charge));
+    wire [5:0] cpu_charge=cpu_bus_charge+stage_b_internal;
 `else
     wire [5:0] cpu_bus_charge=cpu_access ? bus_cycles(cpu_addr_q,access_size,cpu_sequential && !(cpu_code_q && refill_now),waitcnt)+
         (cpu_code_q && refill_now ? refill_fetch_cycles*2 : 6'd0) : 6'd0;
-`endif
     wire [5:0] cpu_charge=cpu_bus_charge+(cpu_exec_q ? {2'd0,cpu_internal_cycles_q}-(cpu_refill_q ? 6'd2 : 6'd0) : 6'd0);
+    wire stage_b_valid=1'b0;
+`endif
     wire [5:0] dma_charge=(dma_access ? bus_cycles(dma_addr,dma_size,dma_sequential,waitcnt) : 6'd0)+
         (dma_active && !dma_previous ? 6'd2 : 6'd0);
     wire [12:0] next_debt=accounted_debt-(gba_tick && accounted_debt!=0 ? 13'd1 : 13'd0);
     // A DMA access this clock counts as one cycle here (its exact charge
     // is pending next clock), as the CPU's does.
+`ifdef GBK_GAMEPAK_PREFETCH
+    // cpu_charge is stage B's (two clocks back); stage A's access counts as
+    // one cycle until its exact charge is pending.
+    wire [13:0] next_lookahead=(next_debt>4095 ? 14'd4095 : {1'b0,next_debt})+cpu_charge+
+        (cpu_inflight ? 14'd1 : 14'd0)+
+        (dma_access || (dma_active && !dma_previous) ? 14'd1 : 14'd0)+14'd1;
+`else
     wire [13:0] next_lookahead=(next_debt>4095 ? 14'd4095 : {1'b0,next_debt})+cpu_charge+
         (dma_access || (dma_active && !dma_previous) ? 14'd1 : 14'd0)+14'd1;
+`endif
     always @(posedge clk) allow_q<=reset || next_lookahead<LOOKAHEAD;
     reg [31:0] native_cycles,cpu_cycles,dma_cycles,missing_cycles,instructions;
     reg [31:0] cpu_wait_clocks,throttle_clocks,dma_wait_clocks;
@@ -289,7 +322,7 @@ module gba_cycle_scheduler #(
     end
 `ifdef GBK_SIM
 `ifdef GBK_SAVESTATE
-    always @(posedge clk) if(!reset && state_frozen && cpu_inflight)
+    always @(posedge clk) if(!reset && state_frozen && (cpu_inflight || stage_b_valid))
         $fatal(1,"scheduler frozen with a CPU charge in flight");
 `endif
 `endif
