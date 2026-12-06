@@ -293,13 +293,15 @@ module gba_bus #(
     assign state_transactions_idle=state_access || (state_map_idle && !state_bulk_busy);
     always @*begin
         state_reg_valid=0;state_reg_rdata=0;
-        if(state_access)case(state_reg_addr[15:8])
+        // Read data by address; only valid carries the live hold.
+        case(state_reg_addr[15:8])
             0:if(state_reg_addr[7:0]<45)begin state_reg_valid=state_cpu_valid;state_reg_rdata=state_cpu_rdata;end
             1:if(state_reg_addr[7:0]<7)begin state_reg_valid=state_scheduler_valid;state_reg_rdata=state_scheduler_rdata;end
             5:if(state_reg_addr[7:0]==0)begin state_reg_valid=state_power_valid;state_reg_rdata={29'd0,state_power_rdata};end
                 else begin state_reg_valid=state_memory_valid;state_reg_rdata=state_memory_rdata;end
             default:begin state_reg_valid=state_memory_valid;state_reg_rdata=state_memory_rdata;end
         endcase
+        if(!state_access)state_reg_valid=0;
     end
 `endif
     logic [1:0]  cpu_size;

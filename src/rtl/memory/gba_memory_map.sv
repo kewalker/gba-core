@@ -979,6 +979,10 @@ module gba_memory_map #(
     reg [1:0] io_write_size;
     wire io_write_now=io_write_pending && (io_write_from_dma ? dma_active : !dma_active);
     wire cpu_io_write_now=io_write_now && !io_write_from_dma;
+    // Address selection for the timer/interrupt/DMA ports, from registers
+    // only: a CPU read is never captured while a CPU write is pending (DMA
+    // resets the read; a landing write precedes the next capture).
+    wire cpu_io_write_sel=io_write_pending && !io_write_from_dma;
     // A pending write always lands on the next clock (DMA cannot start while a
     // CPU write is pending, and a DMA write holds DMA active), so the pending
     // register itself is the hold, without the DMA ownership term.
@@ -1000,6 +1004,11 @@ module gba_memory_map #(
     // write port wastes logic and routing on the nearly full Pocket FPGA.
 `ifdef GBK_SAVESTATE
     wire state_ppu_access=state_frozen && state_reg_addr[15:8]==6 && state_reg_addr[7:0]<26;
+    // Registered for the read word's address selection: the register access
+    // machine settles at least a clock after an address change, and a CPU
+    // read is not captured in the clock after the hold ends.
+    reg state_ppu_read_q=0;
+    always_ff @(posedge clk) state_ppu_read_q<=!reset && state_ppu_access;
     wire state_ppu_config_write=state_ppu_access && state_reg_write && state_reg_addr[7:0]<22 && state_reg_addr[7:0]!=1;
     wire [31:0] state_ppu_io_addr={16'h0400,6'd0,state_reg_addr[7:0],2'd0};
     // Reuse the ordinary I/O read mux and write merge/decode. Only hidden
@@ -1009,9 +1018,9 @@ module gba_memory_map #(
     // A continuous function call can stay stale in event-driven simulation
     // when only a peripheral changes (e.g. polling Busy or clearing IF).
     logic [31:0] shared_io_word;
-    always_comb shared_io_word=io_word(state_ppu_access ? state_ppu_io_addr : pending_addr);
+    always_comb shared_io_word=io_word(state_ppu_read_q ? state_ppu_io_addr : pending_addr);
 `else
-    wire [31:0] shared_io_word=io_word(state_ppu_access ? state_ppu_io_addr : pending_addr);
+    wire [31:0] shared_io_word=io_word(state_ppu_read_q ? state_ppu_io_addr : pending_addr);
 `endif
     wire [31:0] display_io_addr=state_ppu_config_write ? state_ppu_io_addr : io_write_addr;
     wire [31:0] display_io_data=state_ppu_config_write ? state_reg_wdata : io_write_data;
@@ -1521,7 +1530,7 @@ module gba_memory_map #(
         .req(cpu_io_write_now ? io_write_timer : (req && !write && hit_timer && !dma_active)), .write(cpu_io_write_now),
         // Writes use the registered write; reads are sampled in read state
         // 1, when pending_addr holds the request address.
-        .addr(cpu_io_write_now ? io_write_addr : pending_addr), .wdata(io_write_data),
+        .addr(cpu_io_write_sel ? io_write_addr : pending_addr), .wdata(io_write_data),
         .size(io_write_size), .rdata(timer_rdata), .ready(timer_ready), .irq(timer_irq),
         .overflow_pulse(timer_overflow)
     );
@@ -1548,7 +1557,7 @@ module gba_memory_map #(
 `endif
         .clk, .reset,
         .req(cpu_io_write_now ? io_write_interrupt : (req && !write && hit_interrupt && !dma_active)), .write(cpu_io_write_now),
-        .addr(cpu_io_write_now ? io_write_addr : pending_addr), .wdata(io_write_data), .size(io_write_size),
+        .addr(cpu_io_write_sel ? io_write_addr : pending_addr), .wdata(io_write_data), .size(io_write_size),
         .debug_ie_if(runtime_ie_if), .debug_ime(runtime_ime),
         .vblank_irq, .hblank_irq, .vcount_irq, .timer_irq, .dma_irq(dma_completion_irq),
         .keypad_irq,.serial_irq,.gamepak_irq(cartridge_irq && rtc_enable_sync[1]),.stop_wake,
@@ -1571,7 +1580,7 @@ module gba_memory_map #(
         .hblank_trigger((NATIVE_TIMING ? display_hblank_edge : display_dot == 11'd674) && vcount < 160),
         .clk, .reset,
         .cfg_req(cpu_io_write_now ? io_write_dma : (req && !write && hit_dma)), .cfg_write(cpu_io_write_now),
-        .cfg_addr(cpu_io_write_now ? io_write_addr : pending_addr),
+        .cfg_addr(cpu_io_write_sel ? io_write_addr : pending_addr),
         .cfg_wdata(io_write_data), .cfg_size(io_write_size), .cfg_rdata(dma_cfg_rdata), .cfg_ready(dma_cfg_ready),
         .active(dma_active), .dma_req(dma_engine_req), .dma_write, .dma_size, .dma_addr,
         // A ready peripheral cannot acknowledge a cycle suppressed by the
@@ -1598,8 +1607,10 @@ module gba_memory_map #(
                     3:state_reg_rdata={16'd0,timing_waitcnt};
                 endcase
             end
-            6:if(state_ppu_access)begin
-                state_reg_valid=!reset;
+            6:begin
+                // Valid once the registered page selection has the shared
+                // I/O word on this address.
+                state_reg_valid=!reset && state_ppu_access && state_ppu_read_q;
                 case(state_reg_addr[7:0])
                     1:state_reg_rdata={8'd0,vcount,dispstat_control};
                     // WININ/WINOUT readback can retain unused bits written
