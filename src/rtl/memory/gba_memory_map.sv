@@ -313,7 +313,7 @@ module gba_memory_map #(
 `ifdef GBK_GAMEPAK_NATIVE_BUS
         native_cpu_response_valid ? native_cpu_response_data :
 `endif
-        iwram_cache_hit ? iwram_cache_data[iwram_cache_index] :
+        iwram_cache_read ? iwram_cache_data[iwram_cache_index] :
         eeprom_cpu_read ? eeprom_word :
         cart_cpu_fast_ready ? cart_cpu_fast_data :
         ewram_cpu_fast_ready ? ewram_cpu_fast_data : response_rdata;
@@ -566,6 +566,19 @@ module gba_memory_map #(
 `else
         addr[31:24]==8'h03 && read_state==0 && iwram_cache_valid[iwram_cache_index] &&
         iwram_cache_tag[iwram_cache_index]==addr[14:2+IWRAM_CACHE_INDEX_BITS];
+`endif
+    // Read-data selection for the hit path, without the tag compare. An
+    // IWRAM read in read state 0 is ready exactly when it hits (no other
+    // ready term applies there), and the read data is only used when ready.
+    wire iwram_cache_read=!write &&
+`ifdef GBK_SAVESTATE
+        iwram_lookup_enabled && iwram_lookup_addr[31:24]==8'h03 && read_state==0;
+`else
+        addr[31:24]==8'h03 && read_state==0;
+`endif
+`ifdef GBK_SIM
+    always @(posedge clk) if(reset===1'b0 && ready===1'b1 && iwram_cache_read===1'b1 && iwram_cache_hit!==1'b1)
+        $fatal(1,"IWRAM read ready in read state 0 without a cache hit");
 `endif
     // Physical tags handle every mirror. A store only invalidates a matching
     // word; unrelated data at the same index must not evict cached code.
