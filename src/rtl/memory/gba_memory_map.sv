@@ -1516,7 +1516,9 @@ module gba_memory_map #(
 `endif
         .clk, .reset,
         .cycle_enable(peripheral_tick),
-        .req((req && !write && hit_timer && !dma_active) || io_write_timer), .write(cpu_io_write_now),
+        // A registered write selects its own request, so the live read
+        // request does not reach the register write logic.
+        .req(cpu_io_write_now ? io_write_timer : (req && !write && hit_timer && !dma_active)), .write(cpu_io_write_now),
         // Writes use the registered write; reads are sampled in read state
         // 1, when pending_addr holds the request address.
         .addr(cpu_io_write_now ? io_write_addr : pending_addr), .wdata(io_write_data),
@@ -1545,7 +1547,7 @@ module gba_memory_map #(
         .state_valid(state_irq_valid),.state_rdata(state_irq_rdata),
 `endif
         .clk, .reset,
-        .req((req && !write && hit_interrupt && !dma_active) || io_write_interrupt), .write(cpu_io_write_now),
+        .req(cpu_io_write_now ? io_write_interrupt : (req && !write && hit_interrupt && !dma_active)), .write(cpu_io_write_now),
         .addr(cpu_io_write_now ? io_write_addr : pending_addr), .wdata(io_write_data), .size(io_write_size),
         .debug_ie_if(runtime_ie_if), .debug_ime(runtime_ime),
         .vblank_irq, .hblank_irq, .vcount_irq, .timer_irq, .dma_irq(dma_completion_irq),
@@ -1568,7 +1570,7 @@ module gba_memory_map #(
         .vblank_trigger(vblank_trigger),
         .hblank_trigger((NATIVE_TIMING ? display_hblank_edge : display_dot == 11'd674) && vcount < 160),
         .clk, .reset,
-        .cfg_req((req && !write && hit_dma) || io_write_dma), .cfg_write(cpu_io_write_now),
+        .cfg_req(cpu_io_write_now ? io_write_dma : (req && !write && hit_dma)), .cfg_write(cpu_io_write_now),
         .cfg_addr(cpu_io_write_now ? io_write_addr : pending_addr),
         .cfg_wdata(io_write_data), .cfg_size(io_write_size), .cfg_rdata(dma_cfg_rdata), .cfg_ready(dma_cfg_ready),
         .active(dma_active), .dma_req(dma_engine_req), .dma_write, .dma_size, .dma_addr,
