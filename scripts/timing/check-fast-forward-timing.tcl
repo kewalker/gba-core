@@ -41,7 +41,7 @@ foreach_in_collection op [get_available_operating_conditions] {
         set source [get_registers "*gba_fast_forward:*fast_forward_control|$chain\[$index\]"]
         set target [get_registers "*gba_fast_forward:*fast_forward_control|$chain\[$next\]"]
         set path [report_path -from $source -to $target -npaths 1 -summary -file "$prefix-corner-$corner-$chain-stage-$index.rpt"]
-        if {[lindex $path 0] != 1 || [lindex $path 1] >= 20.0} {error "Missing/slow fast-forward synchronizer path: $path"}
+        if {[lindex $path 0] != 1 || [lindex $path 1] >= 12.0} {error "Missing/slow fast-forward synchronizer path: $path"}
         if {[lindex $path 1] > $maximum} {set maximum [lindex $path 1]}
     }
     }
@@ -49,7 +49,7 @@ foreach_in_collection op [get_available_operating_conditions] {
 }
 if {$corner != 4} {error "Expected four fast-forward timing corners"}
 set receipt [open "$prefix.json" w]
-puts $receipt [format {{"status":"PASS","corners":4,"synchronizer_stages":3,"synchronizer_chains":4,"mute_synchronizer_bits":3,"speed_synchronizer_bits":6,"matrix_capture_bits":4,"bank_capture_bits":2,"private_tag_bits":%d,"reused_validator_word_bits":32,"maximum_stage_delay_ns":%.3f,"stage_bound_ns":20.0}} $tag_bits $maximum]
+puts $receipt [format {{"status":"PASS","corners":4,"synchronizer_stages":3,"synchronizer_chains":4,"mute_synchronizer_bits":3,"speed_synchronizer_bits":6,"matrix_capture_bits":4,"bank_capture_bits":2,"private_tag_bits":%d,"reused_validator_word_bits":32,"maximum_stage_delay_ns":%.3f,"stage_bound_ns":12.0}} $tag_bits $maximum]
 close $receipt
 puts "PASS: fast-forward request synchronizer, four corners, maximum $maximum ns"
 project_close

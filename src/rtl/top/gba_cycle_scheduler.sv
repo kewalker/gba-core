@@ -1,8 +1,8 @@
 // The implementation runs faster than the GBA. Charge emulated bus/internal
 // cycles, consume that debt at 16.777216 MHz, and bound execution lookahead.
-// 16.777216 / 39.936 MHz = 2048/4875 exactly.
+// 16.777216 / 66.56 MHz = 2048/8125 exactly.
 module gba_cycle_scheduler #(
-    parameter integer TICK_NUMERATOR=2048,TICK_DENOMINATOR=4875,
+    parameter integer TICK_NUMERATOR=2048,TICK_DENOMINATOR=8125,
     parameter integer LOOKAHEAD=4,
     parameter bit REGION_PROFILE=0
 ) (
@@ -56,7 +56,7 @@ module gba_cycle_scheduler #(
     reg [PHASE_BITS-1:0] phase;
 `ifdef GBK_FAST_FORWARD
     // Shared fractional phase, unchanged physical clocks and guest charges.
-    // Max consumes up to one guest tick per physical clock (about 2.38x).
+    // Max consumes up to one guest tick per physical clock (about 3.97x).
     // Unaccounted running time advances at half rate to soften frame overruns.
     // Unknown/invalid preference defaults to the original 2x behavior.
     wire [PHASE_BITS-1:0] fast_increment=fast_forward_speed===2'd0 ? (3*TICK_NUMERATOR)/2 :

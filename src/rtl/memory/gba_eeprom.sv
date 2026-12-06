@@ -2,7 +2,7 @@
 // access is one ACCEPTED halfword bus cycle, not a level-held request.
 // File bytes are in ascending address order; serial bytes are MSB first.
 module gba_eeprom #(
-    parameter integer PROGRAM_CYCLES=199680
+    parameter integer PROGRAM_CYCLES=332800
 ) (
     input wire clk, reset, access, write, bit_in,
 `ifdef GBK_SAVESTATE

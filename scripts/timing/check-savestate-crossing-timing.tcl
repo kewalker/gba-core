@@ -21,7 +21,7 @@ foreach_in_collection op [get_available_operating_conditions] {
     set_operating_conditions $op
     update_timing_netlist
     foreach {label source_field destination_field minimum bound} {
-        request held_request request_data1 32 20.0
+        request held_request request_data1 32 12.0
         response held_response response_data1 32 10.0
     } {
         set source [get_registers [format {%s%s[*]} $base $source_field]]
@@ -49,7 +49,7 @@ foreach_in_collection op [get_available_operating_conditions] {
 }
 if {$corner != 4} {error "Expected four state mailbox corners"}
 set receipt [open "$prefix.json" w]
-puts $receipt [format {{"status":"PASS","scope":"Shared state mailbox settling only; production integration excluded","corners":4,"synchronizer_stages":3,"request_endpoints":%d,"response_endpoints":%d,"maximum_request_ns":%.3f,"maximum_response_ns":%.3f,"request_bound_ns":20.0,"response_bound_ns":10.0,"timing_qualified":false,"installed":false}} $request_endpoints $response_endpoints $maximum_request $maximum_response]
+puts $receipt [format {{"status":"PASS","scope":"Shared state mailbox settling only; production integration excluded","corners":4,"synchronizer_stages":3,"request_endpoints":%d,"response_endpoints":%d,"maximum_request_ns":%.3f,"maximum_response_ns":%.3f,"request_bound_ns":12.0,"response_bound_ns":10.0,"timing_qualified":false,"installed":false}} $request_endpoints $response_endpoints $maximum_request $maximum_response]
 close $receipt
 delete_timing_netlist
 project_close

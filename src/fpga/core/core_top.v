@@ -1121,14 +1121,14 @@ wire [31:0] cart_local_data;
 assign cart_trial_ready=!cart_boot_passed && cart_local_ready;
 assign cart_trial_valid=!cart_boot_passed && cart_local_response;
 assign cart_trial_data=cart_local_data;
-synch_3 cart_native_sync(cart_native_enable,cart_native_guest,clk_core_39936);
+synch_3 cart_native_sync(cart_native_enable,cart_native_guest,clk_core_66560);
 `ifdef GBK_GAMEPAK_NATIVE_PREFLIGHT
 wire cart_native_write_allowed,cart_native_backup_busy,cart_native_backup_failed;
 wire cart_native_read,cart_native_consume,cart_native_guest_busy,cart_native_reset_quiet;
 wire [26:0] cart_native_read_addr;
 wire cart_native_arm=bridge_wr && bridge_addr==32'h10000020 && bridge_wr_data==32'd1 &&
     osnotify_inmenu && cart_stats_done && dataslot_allcomplete && !pstate_reset_request;
-synch_3 cart_native_admit(cart_native_enable && !pstate_reset_request,cart_native_admitted,clk_core_39936);
+synch_3 cart_native_admit(cart_native_enable && !pstate_reset_request,cart_native_admitted,clk_core_66560);
 synch_3 cart_native_drain(!cart_native_admitted && !cart_native_guest_busy,cart_native_reset_quiet,clk_74a);
 gba_gamepak_native_backup native_backup(.clk(clk_74a),.enable(cart_trial_enable && cart_boot_passed),
     .start(cart_native_arm),.timeout_tick(cart_apf_timeout_tick),.profile_verified(cart_profile_valid),
@@ -1155,7 +1155,7 @@ gba_gamepak_native_link #(.HOST_PORT(1)
     ,.COMPACT_MAILBOX(1)
 `endif
     ) native_link(
-    .guest_clk(clk_core_39936),.guest_reset(gba_guest_reset),.guest_enable(cart_native_admitted),
+    .guest_clk(clk_core_66560),.guest_reset(gba_guest_reset),.guest_enable(cart_native_admitted),
     .guest_request(gba_cart_req),.guest_write(cart_native_write),
     .guest_address(gba_cart_addr[26:0]),.guest_size(cart_native_size),.guest_wdata(cart_native_wdata),
     .guest_ready(cart_native_ready),.guest_error(),.guest_busy(cart_native_guest_busy),.guest_rdata(cart_native_rdata),
@@ -1345,7 +1345,7 @@ assign gba_log_data = 0;
     // through a synchronizer before it reaches logic in that domain.
     wire core_video_reset,core_cpu_reset;
     gba_reset_sync core_video_reset_sync(.clk(clk_core_12288),.reset_in(~reset_n),.reset_out(core_video_reset));
-    gba_reset_sync core_cpu_reset_sync(.clk(clk_core_39936),.reset_in(~reset_n),.reset_out(core_cpu_reset));
+    gba_reset_sync core_cpu_reset_sync(.clk(clk_core_66560),.reset_in(~reset_n),.reset_out(core_cpu_reset));
     wire    [31:0]  cmd_bridge_rd_data;
     
 // bridge host commands
@@ -1562,7 +1562,7 @@ assign gba_log_data = 0;
         .host_valid(pstate_host_valid),.host_write(pstate_host_write),.host_response_ready(pstate_host_consume),
         .host_offset(pstate_host_offset),.host_wdata(pstate_host_wdata),.host_ready(pstate_host_ready),
         .host_response(pstate_host_response),.host_error(pstate_host_error),.host_rdata(pstate_host_rdata));
-    gba_state_machine pstate_machine(.host_clk(clk_74a),.guest_clk(clk_core_39936),.reset(!reset_n),
+    gba_state_machine pstate_machine(.host_clk(clk_74a),.guest_clk(clk_core_66560),.reset(!reset_n),
         .start(pstate_start),.restore(pstate_restore),.cancel(pstate_cancel),
         .rom_crc(pstate_rom_crc),.rom_bytes(pstate_rom_bytes),.bios_crc(pstate_bios_crc),
         .busy(pstate_busy),.done(pstate_done),.failed_stopped(pstate_stopped),.error_code(pstate_error),
@@ -1897,13 +1897,13 @@ wire       gba_diag_capture = gba_video_vs && !gba_diag_vs_d && !gba_diag_frozen
 
 reg [31:0] gba_log_previous_boot_counts;
 reg gba_restart_valid_previous;
-always @(posedge clk_core_39936) begin
+always @(posedge clk_core_66560) begin
     if (core_cpu_reset) begin gba_log_previous_boot_counts <= 0; gba_restart_valid_previous <= 0; end
     else begin gba_log_previous_boot_counts <= gba_boot_counts; gba_restart_valid_previous <= gba_restart_valid; end
 end
 wire [351:0] gba_bios_wait_snapshot;
 gba_bios_wait_trace bios_wait_trace (
-    .clk(clk_core_39936), .reset(core_cpu_reset),
+    .clk(clk_core_66560), .reset(core_cpu_reset),
     .execution_state(gba_debug_execution_state), .restart_context(gba_restart_context),
     .loaded_logo_word(gba_diag_logo_load_sync2),
     .irq_counts(gba_debug_irq_counts),
@@ -1921,19 +1921,19 @@ assign gba_game_video_snapshot = {
     gba_debug_ppu_bg0cnt, gba_debug_ppu_dispcnt,
     gba_debug_execution_state[191:160]
 };
-gba_runtime_log #(.PERIOD_CYCLES(39936000),.DIAGNOSTIC_SAMPLES(1),.DIAGNOSTIC_KIND(16'h4750),.MAX_SNAPSHOTS(48), .SNAPSHOT_KIND(16'h474d)) runtime_log (
-    .sample_clk(clk_core_39936), .bridge_clk(clk_74a),
+gba_runtime_log #(.PERIOD_CYCLES(66560000),.DIAGNOSTIC_SAMPLES(1),.DIAGNOSTIC_KIND(16'h4750),.MAX_SNAPSHOTS(48), .SNAPSHOT_KIND(16'h474d)) runtime_log (
+    .sample_clk(clk_core_66560), .bridge_clk(clk_74a),
     .reset(!pll_core_locked_s), .core_running(reset_n),
     .capture_now(gba_boot_counts != gba_log_previous_boot_counts),
     .capture_restart(gba_restart_valid && !gba_restart_valid_previous),
     .restart_snapshot(gba_restart_context),
-    .diagnostic_snapshot({gba_cycle_profile,gba_debug_pc,32'd39936000}), .snapshot(gba_game_video_snapshot),
+    .diagnostic_snapshot({gba_cycle_profile,gba_debug_pc,32'd66560000}), .snapshot(gba_game_video_snapshot),
     .event_valid(gba_log_valid), .event_data(gba_log_data),
     .event_ready(gba_log_ready)
 );
 wire [31:0] gba_boot_counts, gba_boot_last_cart_pc, gba_boot_reset_from_pc;
 gba_boot_trace boot_trace (
-    .clk(clk_core_39936), .reset(core_cpu_reset), .pc(gba_debug_pc),
+    .clk(clk_core_66560), .reset(core_cpu_reset), .pc(gba_debug_pc),
     .entry_counts(gba_boot_counts), .last_cart_pc(gba_boot_last_cart_pc),
     .reset_from_pc(gba_boot_reset_from_pc)
 );
@@ -2286,15 +2286,15 @@ assign gba_video_rgb_raw = {gba_video_r[8:1], gba_video_g[8:1], gba_video_b[8:1]
 // Rotate regional/ROM/stall profiles at 125 ms, eight minutes of bounded
 // capture. Each kind is sampled every 375 ms. Disconnect forensic
 // consumers so synthesis can remove their upstream retained probes.
-gba_runtime_log #(.PERIOD_CYCLES(4992000), .MAX_SNAPSHOTS(3840),
+gba_runtime_log #(.PERIOD_CYCLES(8320000), .MAX_SNAPSHOTS(3840),
     .CAPTURE_EVENTS(0), .SNAPSHOT_KIND(16'h4751),
     .DIAGNOSTIC_SAMPLES(1), .DIAGNOSTIC_KIND(16'h4752),.EXTRA_SAMPLES(1)) runtime_log (
-    .sample_clk(clk_core_39936), .bridge_clk(clk_74a),
+    .sample_clk(clk_core_66560), .bridge_clk(clk_74a),
     .reset(!pll_core_locked_s), .core_running(reset_n),
     .capture_now(1'b0), .capture_restart(1'b0), .restart_snapshot(352'b0),
     .diagnostic_snapshot({gba_rom_profile,gba_cycle_profile[287:256]}),
     .extra_snapshot({gba_stall_profile,gba_cycle_profile[287:256]}),
-    .snapshot({gba_cycle_profile,gba_debug_pc,32'd39936000}),
+    .snapshot({gba_cycle_profile,gba_debug_pc,32'd66560000}),
     .event_valid(gba_log_valid), .event_data(gba_log_data),
     .event_ready(gba_log_ready)
 );
@@ -2578,7 +2578,7 @@ wire gba_fast_forward_active,gba_fast_forward_realign;
 wire gba_fast_forward_mute;
 wire [1:0] gba_fast_forward_speed;
 wire [31:0] gba_fast_forward_rdata;
-gba_fast_forward fast_forward_control(.host_clk(clk_74a),.cpu_clk(clk_core_39936),.reset(~reset_n),
+gba_fast_forward fast_forward_control(.host_clk(clk_74a),.cpu_clk(clk_core_66560),.reset(~reset_n),
     .in_menu(osnotify_inmenu),
     // Fast-forward waits until a Play Cartridge game is released: the copy
     // does not run the guest, and the scanout keeps running while it is held
@@ -2635,7 +2635,7 @@ wire gba_guest_reset=~reset_n || !gba_rtc_boot_ready
 // cross independently because the report makes no claim about their ordering.
 reg [6:0] cart_trace_cpu=0;
 wire [6:0] cart_trace_cpu_sync;
-always @(posedge clk_core_39936) begin
+always @(posedge clk_core_66560) begin
     if(gba_guest_reset)cart_trace_cpu<=0;
     else cart_trace_cpu<=cart_trace_cpu | {
         gba_guest_stopped,
@@ -2759,7 +2759,7 @@ gba_system_top #(.RTC_PERSISTENCE(GBA_RTC_PERSISTENCE),.EEPROM(GBA_EEPROM),.EXTE
     .video_skip(gba_video_skip),
     .guest_stopped(gba_guest_stopped),
     .audio_left(gba_audio_left),.audio_right(gba_audio_right),
-    .clk(clk_core_12288),.cpu_clk(clk_core_39936),.debug_cycle_profile(gba_cycle_profile),.debug_rom_profile(gba_rom_profile),.debug_stall_profile(gba_stall_profile),
+    .clk(clk_core_12288),.cpu_clk(clk_core_66560),.debug_cycle_profile(gba_cycle_profile),.debug_rom_profile(gba_rom_profile),.debug_stall_profile(gba_stall_profile),
     .fast_clk(clk_core_133),
     .reset(gba_guest_reset),
     .rtc_host_epoch(rtc_epoch_seconds),.rtc_persistence_request(gba_rtc_request),
@@ -3653,7 +3653,7 @@ end
 // Timer-driven GBA Direct Sound, sampled coherently into Pocket I2S.
 wire [15:0] gba_audio_left,gba_audio_right;
 gba_audio_output audio_output (
-    .clk_audio(clk_core_12288),.clk_source(clk_core_39936),
+    .clk_audio(clk_core_12288),.clk_source(clk_core_66560),
     .reset(~reset_n || ~pll_core_locked_s),
     .sample_left(gba_audio_left),.sample_right(gba_audio_right),
     .mclk(audio_mclk),.lrck(audio_lrck),.dac(audio_dac)
@@ -3664,7 +3664,7 @@ gba_audio_output audio_output (
     wire    clk_core_12288;
     wire    clk_core_12288_90deg;
     wire    clk_core_133;
-    wire    clk_core_39936;
+    wire    clk_core_66560;
     wire [287:0] gba_cycle_profile;
     wire [319:0] gba_rom_profile;
     wire [319:0] gba_stall_profile;
@@ -3686,7 +3686,7 @@ mf_pllbase mp1 (
     .outclk_0       ( clk_core_12288 ),
     .outclk_1       ( clk_core_12288_90deg ),
     .outclk_2       ( clk_core_133 ),
-    .outclk_3       ( clk_core_39936 ),
+    .outclk_3       ( clk_core_66560 ),
     
     .locked         ( pll_core_locked )
 );
