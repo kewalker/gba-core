@@ -1517,8 +1517,10 @@ module gba_memory_map #(
         .clk, .reset,
         .cycle_enable(peripheral_tick),
         .req((req && !write && hit_timer && !dma_active) || io_write_timer), .write(cpu_io_write_now),
-        .addr(cpu_io_write_now ? io_write_addr : addr), .wdata(io_write_data),
-        .size(cpu_io_write_now ? io_write_size : size), .rdata(timer_rdata), .ready(timer_ready), .irq(timer_irq),
+        // Writes use the registered write; reads are sampled in read state
+        // 1, when pending_addr holds the request address.
+        .addr(cpu_io_write_now ? io_write_addr : pending_addr), .wdata(io_write_data),
+        .size(io_write_size), .rdata(timer_rdata), .ready(timer_ready), .irq(timer_irq),
         .overflow_pulse(timer_overflow)
     );
 
@@ -1544,7 +1546,7 @@ module gba_memory_map #(
 `endif
         .clk, .reset,
         .req((req && !write && hit_interrupt && !dma_active) || io_write_interrupt), .write(cpu_io_write_now),
-        .addr(cpu_io_write_now ? io_write_addr : addr), .wdata(io_write_data), .size(cpu_io_write_now ? io_write_size : size),
+        .addr(cpu_io_write_now ? io_write_addr : pending_addr), .wdata(io_write_data), .size(io_write_size),
         .debug_ie_if(runtime_ie_if), .debug_ime(runtime_ime),
         .vblank_irq, .hblank_irq, .vcount_irq, .timer_irq, .dma_irq(dma_completion_irq),
         .keypad_irq,.serial_irq,.gamepak_irq(cartridge_irq && rtc_enable_sync[1]),.stop_wake,
@@ -1567,8 +1569,8 @@ module gba_memory_map #(
         .hblank_trigger((NATIVE_TIMING ? display_hblank_edge : display_dot == 11'd674) && vcount < 160),
         .clk, .reset,
         .cfg_req((req && !write && hit_dma) || io_write_dma), .cfg_write(cpu_io_write_now),
-        .cfg_addr(cpu_io_write_now ? io_write_addr : addr),
-        .cfg_wdata(io_write_data), .cfg_size(cpu_io_write_now ? io_write_size : size), .cfg_rdata(dma_cfg_rdata), .cfg_ready(dma_cfg_ready),
+        .cfg_addr(cpu_io_write_now ? io_write_addr : pending_addr),
+        .cfg_wdata(io_write_data), .cfg_size(io_write_size), .cfg_rdata(dma_cfg_rdata), .cfg_ready(dma_cfg_ready),
         .active(dma_active), .dma_req(dma_engine_req), .dma_write, .dma_size, .dma_addr,
         // A ready peripheral cannot acknowledge a cycle suppressed by the
         // native timing budget. Otherwise DMA skips writes while req is low.
