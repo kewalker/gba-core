@@ -850,6 +850,11 @@ module arm7tdmi_core #(
     // Its Rn/Rm/Rs indices, decoded at fetch: the decode read ports address
     // the register file from this register.
     reg [11:0] d_idx;
+    // Physical Rm/Rn indices of d_idx in the current bank, registered from
+    // the next indices and the next bank code (d_idx_next is the clocked
+    // block's view of d_idx after this clock).
+    reg [11:0] d_idx_next;
+    reg [4:0] d_rm_phys=0,d_rn_phys=0;
     reg d_half,d_safe;
     // Decode advances into an empty execute stage, or alongside an
     // overlap-safe instruction, which retires in this clock with no bus cycle.
@@ -1076,7 +1081,7 @@ module arm7tdmi_core #(
     endfunction
     // The Rn and Rs ports serve the decode stage.
     wire [11:0] d_read_indices=d_idx;
-    wire [4:0] rf_rn_physical=physical_from_code(rf_bank,d_read_indices[11:8]);
+    wire [4:0] rf_rn_physical=d_rn_phys;
     wire [4:0] rf_rs_physical=physical_from_code(rf_bank,d_read_indices[3:0]);
     // Memories words 18-33 (banked SP/LR) and 35-44 (inactive R8-R12) read
     // and write their own slots through the Rd port.
@@ -1098,7 +1103,7 @@ module arm7tdmi_core #(
         block_cycle && block_user_transfer ? physical_from_code(3'd0,shared_rd_index) :
         physical_from_code(rf_bank,shared_rd_index);
     wire [4:0] fetch_rm_index={1'b0,d_idx[7:4]};
-    wire [4:0] rf_rm_physical=physical_from_code(rf_bank,fetch_rm_index);
+    wire [4:0] rf_rm_physical=d_rm_phys;
     wire [31:0] rf_rd_file=rf_read(rf_rd_physical,rf_written,rf_aux_newest,rf_main_rd[rf_rd_physical],rf_aux_rd[rf_rd_physical]);
     wire [31:0] rf_rd_value=wb_aux_en && wb_aux_phys==rf_rd_physical ? wb_aux_data :
         wb_main_en && wb_main_phys==rf_rd_physical ? wb_main_data : rf_rd_file;
@@ -1198,9 +1203,13 @@ module arm7tdmi_core #(
         end
     endtask
     task automatic sim_refresh_live;
-        for(integer i=0;i<15;i=i+1) begin
-            logical_live[i]=rf_written[physical_from_code(rf_bank,4'(i))];
-            logical_aux[i]=rf_aux_newest[physical_from_code(rf_bank,4'(i))];
+        begin
+            for(integer i=0;i<15;i=i+1) begin
+                logical_live[i]=rf_written[physical_from_code(rf_bank,4'(i))];
+                logical_aux[i]=rf_aux_newest[physical_from_code(rf_bank,4'(i))];
+            end
+            d_rm_phys=physical_from_code(rf_bank,d_idx[7:4]);
+            d_rn_phys=physical_from_code(rf_bank,d_idx[11:8]);
         end
     endtask
     wire [31:0] sim_bank[0:29];
@@ -1745,6 +1754,7 @@ module arm7tdmi_core #(
 
     always_ff @(posedge clk) begin
         rf_bank_next=rf_bank;
+        d_idx_next=d_idx;
         high_switch_enable=0;high_switch_fiq=0;high_new_mode=0;
         bank_save_enable=0;bank_save_sp=0;bank_save_lr=0;
         bank_restore_enable=0;bank_restore_mode=0;bank_restore_lr=0;bank_same_sp=0;bank_same_lr=0;
@@ -1769,7 +1779,7 @@ module arm7tdmi_core #(
             thumb <= 1'b0;
             data_cycle <= 1'b0;
             exec_pending <= 1'b0;exec_second <= 1'b0;load_finish <= 1'b0;load_swap_q <= 1'b0;beat_valid <= 1'b0;block_finish <= 1'b0;
-            decode_pending<=0;d_word<=0;d_half<=0;d_hw<=0;d_dec_word<=0;d_idx<=0;d_safe<=0;d_next<=0;pending_fetch_pc<=0;
+            decode_pending<=0;d_word<=0;d_half<=0;d_hw<=0;d_dec_word<=0;d_idx<=0;d_idx_next=0;d_safe<=0;d_next<=0;pending_fetch_pc<=0;
             e_branch<=0;e_branch_cond<=0;
             instr_reg <= 32'b0;
 `ifdef GBK_SAVESTATE
@@ -2769,13 +2779,16 @@ module arm7tdmi_core #(
                 d_word<=fetch_rdata;d_half<=fetch_pc[1];
                 d_hw<=fetch_pc[1] ? fetch_rdata[31:16] : fetch_rdata[15:0];
                 d_dec_word<=thumb ? {16'd0,fetch_pc[1] ? fetch_rdata[31:16] : fetch_rdata[15:0]} : fetch_rdata;
-                d_idx<=decode_read_indices(thumb ? {16'd0,fetch_pc[1] ? fetch_rdata[31:16] : fetch_rdata[15:0]} : fetch_rdata,thumb,1'b0);
+                d_idx_next=decode_read_indices(thumb ? {16'd0,fetch_pc[1] ? fetch_rdata[31:16] : fetch_rdata[15:0]} : fetch_rdata,thumb,1'b0);
+                d_idx<=d_idx_next;
                 d_safe<=decode_overlap_safe(fetch_rdata,thumb,fetch_pc[1]);
                 d_next<=fetch_pc+(thumb ? 32'd2 : 32'd4);
                 decode_pending<=1;
             end
         end
 `ifdef GBK_SIM
+        if(reset===1'b0 && (d_rm_phys!==physical_from_code(rf_bank,d_idx[7:4]) || d_rn_phys!==physical_from_code(rf_bank,d_idx[11:8])))
+            $fatal(1,"registered decode physical indices %0d/%0d differ from bank %0d indices %h",d_rm_phys,d_rn_phys,rf_bank,d_idx);
         if(reset===1'b0 && decode_advance===1'b1 && d_idx!==decode_read_indices(d_dec_word,thumb,1'b0))
             $fatal(1,"registered decode indices %h differ from %h",d_idx,decode_read_indices(d_dec_word,thumb,1'b0));
         if(reset===1'b0 && block_cycle===1'b1 && block_next_q!==first_reg(block_remaining & ~(16'b1 << block_reg_index)))
@@ -2828,6 +2841,8 @@ module arm7tdmi_core #(
             wb_main_en<=0;wb_aux_en<=0;
         end
         rf_written<=written_next;rf_aux_newest<=newest_next;rf_bank<=rf_bank_next;
+        d_rm_phys<=physical_from_code(rf_bank_next,d_idx_next[7:4]);
+        d_rn_phys<=physical_from_code(rf_bank_next,d_idx_next[11:8]);
         for(integer i=0;i<15;i=i+1) begin
             logical_live[i]<=written_next[physical_from_code(rf_bank_next,4'(i))];
             logical_aux[i]<=newest_next[physical_from_code(rf_bank_next,4'(i))];
