@@ -1119,9 +1119,11 @@ module arm7tdmi_core #(
     function automatic [31:0] rf_port(input [3:0] index,input [14:0] live,aux,input [31:0] main_value,aux_value);
         rf_port=index==15 || !live[index] ? 32'd0 : aux[index] ? aux_value : main_value;
     endfunction
-    wire [31:0] rf_rn_value=rf_port(d_read_indices[11:8],logical_live,logical_aux,rf_main_rn[rf_rn_physical],rf_aux_rn[rf_rn_physical]);
+    wire [31:0] rf_rn_main_word=rf_main_rn[rf_rn_physical],rf_rn_aux_word=rf_aux_rn[rf_rn_physical];
+    wire [31:0] rf_rm_main_word=rf_main_rm[rf_rm_physical],rf_rm_aux_word=rf_aux_rm[rf_rm_physical];
+    wire [31:0] rf_rn_value=rf_port(d_read_indices[11:8],logical_live,logical_aux,rf_rn_main_word,rf_rn_aux_word);
     wire [31:0] rf_rs_value=rf_port(d_read_indices[3:0],logical_live,logical_aux,rf_main_rs[rf_rs_physical],rf_aux_rs[rf_rs_physical]);
-    wire [31:0] rf_rm_value=rf_port(fetch_rm_index[3:0],logical_live,logical_aux,rf_main_rm[rf_rm_physical],rf_aux_rm[rf_rm_physical]);
+    wire [31:0] rf_rm_value=rf_port(fetch_rm_index[3:0],logical_live,logical_aux,rf_rm_main_word,rf_rm_aux_word);
     wire [4:0] rf_sp_physical=physical_from_code(rf_bank,4'd13),rf_lr_physical=physical_from_code(rf_bank,4'd14);
     wire [31:0] rf_sp_file=rf_port(4'd13,logical_live,logical_aux,rf_main_sp[rf_sp_physical],rf_aux_sp[rf_sp_physical]);
     wire [31:0] rf_lr_file=rf_port(4'd14,logical_live,logical_aux,rf_main_lr[rf_lr_physical],rf_aux_lr[rf_lr_physical]);
@@ -1132,17 +1134,33 @@ module arm7tdmi_core #(
 `ifdef GBK_SHARED_ARM_SHIFT
     // Operands as execute formed them: load/store offsets take Rm=PC raw.
     wire d_rm_raw_pc=!thumb && d_word[27:26]==2'b01;
-    // Inline forward: a continuous function call reading the write-back
-    // registers as globals goes stale in event-driven simulation.
-    wire [31:0] d_preshift_rm=fetch_rm_index[3:0]==4'hf ? (d_rm_raw_pc ? d_pc : d_pc_rm) :
-        wb_aux_en && wb_aux_phys==rf_rm_physical ? wb_aux_data :
-        wb_main_en && wb_main_phys==rf_rm_physical ? wb_main_data : rf_rm_value;
-    wire [31:0] d_preshift_rn=d_read_indices[11:8]==4'hf ? d_pc_rn :
-        wb_aux_en && wb_aux_phys==rf_rn_physical ? wb_aux_data :
-        wb_main_en && wb_main_phys==rf_rn_physical ? wb_main_data : rf_rn_value;
+    // Operands as one-hot AND-OR terms. Every select comes from registers
+    // (redo flag, registered decode index, bank code, write-back stage,
+    // live-value table), so only the register-file data arrives late.
+    // Priority as before: redo, PC, pending aux write, pending main write,
+    // then the file (aux or main bank; an unwritten register reads 0).
+    // Inline: a continuous function call reading the write-back registers
+    // as globals goes stale in event-driven simulation.
+    wire [3:0] d_rm_idx=fetch_rm_index[3:0],d_rn_idx=d_read_indices[11:8];
+    wire rm_pc=d_rm_idx==4'hf,rn_pc=d_rn_idx==4'hf;
+    wire rm_wa=wb_aux_en && wb_aux_phys==rf_rm_physical,rn_wa=wb_aux_en && wb_aux_phys==rf_rn_physical;
+    wire rm_wm=wb_main_en && wb_main_phys==rf_rm_physical,rn_wm=wb_main_en && wb_main_phys==rf_rn_physical;
+    wire rm_dec=!e_shift_redo_q && !rm_pc,rn_dec=!e_shift_redo_q && !rn_pc;
+    wire rm_file=rm_dec && !rm_wa && !rm_wm && logical_live[d_rm_idx];
+    wire rn_file=rn_dec && !rn_wa && !rn_wm && logical_live[d_rn_idx];
+    wire [31:0] shift_rm=({32{e_shift_redo_q}} & e_rm_value) |
+        ({32{!e_shift_redo_q && rm_pc}} & (d_rm_raw_pc ? d_pc : d_pc_rm)) |
+        ({32{rm_dec && rm_wa}} & wb_aux_data) |
+        ({32{rm_dec && !rm_wa && rm_wm}} & wb_main_data) |
+        ({32{rm_file && logical_aux[d_rm_idx]}} & rf_rm_aux_word) |
+        ({32{rm_file && !logical_aux[d_rm_idx]}} & rf_rm_main_word);
+    wire [31:0] shift_rn=({32{e_shift_redo_q}} & e_rn_value) |
+        ({32{!e_shift_redo_q && rn_pc}} & d_pc_rn) |
+        ({32{rn_dec && rn_wa}} & wb_aux_data) |
+        ({32{rn_dec && !rn_wa && rn_wm}} & wb_main_data) |
+        ({32{rn_file && logical_aux[d_rn_idx]}} & rf_rn_aux_word) |
+        ({32{rn_file && !logical_aux[d_rn_idx]}} & rf_rn_main_word);
     wire [31:0] shift_word=e_shift_redo_q ? (thumb ? {16'd0,thumb_instr_q} : instr_reg) : d_dec_word;
-    wire [31:0] shift_rm=e_shift_redo_q ? e_rm_value : d_preshift_rm;
-    wire [31:0] shift_rn=e_shift_redo_q ? e_rn_value : d_preshift_rn;
     wire [34:0] d_preshift=decode_preshift(shift_word,thumb,1'b0,shift_rm,shift_rn);
     // Instructions whose shifted operand comes from decode; if the
     // instruction executing beside decode writes that register, decode waits
