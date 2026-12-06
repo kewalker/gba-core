@@ -185,14 +185,24 @@ module gba_state_register_access #(
             if(cancel || !held)begin response_error<=1;phase<=RESPONSE;end
             else phase<=ACCESS;
         end
-        ACCESS:if(cancel || !held)begin response_error<=1;phase<=RESPONSE;end
+        ACCESS:begin
+            // Read data is latched in every settled read clock from local
+            // state alone; the clock that completes the read latches the
+            // word it returns. Valid and the hold only decide the phase.
+            if(settled && !writing
+`ifdef GBK_STATE_SERIAL
+                && width==0
+`endif
+                )response_rdata<=register_rdata;
+            if(cancel || !held)begin response_error<=1;phase<=RESPONSE;end
             else if(!settled)settled<=1;
 `ifdef GBK_STATE_SERIAL
             else if(register_valid && width!=0)begin count<=0;phase<=SHIFT;end
 `endif
-            else if(register_valid && (!writing || valid_q))begin response_rdata<=register_rdata;phase<=RESPONSE;end
+            else if(register_valid && (!writing || valid_q))phase<=RESPONSE;
             else if(elapsed==TIMEOUT_CYCLES-1)begin response_error<=1;phase<=RESPONSE;end
             else elapsed<=elapsed+1'b1;
+        end
 `ifdef GBK_STATE_SERIAL
         SHIFT:begin
             response_rdata<={shifting && register_rdata[0],response_rdata[31:1]};
