@@ -199,6 +199,11 @@ module arm7tdmi_core #(
         end
     endfunction
     reg [2:0] rf_bank,rf_bank_next;
+    // Registers derived from the bank code load from rf_bank, a clock behind
+    // a change; bank_stale marks that clock (decode and fetch-ahead wait).
+    reg [2:0] rf_bank_d=0;
+    always @(posedge clk) rf_bank_d<=rf_bank;
+    wire bank_stale=rf_bank!=rf_bank_d;
     reg [4:0] main_write_physical,aux_write_physical;
     task automatic write_main(input [3:0] index,input [31:0] value);
         begin
@@ -360,6 +365,11 @@ module arm7tdmi_core #(
             // SP-relative STR keeps its source in bits 10:8 (store data).
             if(thumb_value && t[15:12]==4'b1001)rm_value={1'b0,t[10:8]};
             rs_value=thumb_value ? {1'b0,t[8:6]} : word_value[11:8];
+            // ARM single and halfword transfers use no Rs: read Rd there
+            // (store data, decoded with the other operands).
+            if(!thumb_value && (word_value[27:26]==2'b01 || (word_value[27:25]==3'b000 &&
+               (word_value[7:4]==4'b1011 || word_value[7:4]==4'b1101 || word_value[7:4]==4'b1111))))
+                rs_value=word_value[15:12];
             decode_read_indices={rn_value,rm_value,rs_value};
         end
     endfunction
@@ -470,6 +480,11 @@ module arm7tdmi_core #(
             // SP-relative STR keeps its source in bits 10:8 (store data).
             if(thumb_value && t[15:12]==4'b1001)rm_value={1'b0,t[10:8]};
             rs_value=thumb_value ? {1'b0,t[8:6]} : word_value[11:8];
+            // ARM single and halfword transfers use no Rs: read Rd there
+            // (store data, decoded with the other operands).
+            if(!thumb_value && (word_value[27:26]==2'b01 || (word_value[27:25]==3'b000 &&
+               (word_value[7:4]==4'b1011 || word_value[7:4]==4'b1101 || word_value[7:4]==4'b1111))))
+                rs_value=word_value[15:12];
             decode_read_indices={rn_value,rm_value,rs_value};
         end
     endfunction
@@ -880,7 +895,7 @@ module arm7tdmi_core #(
     // A shifted operand that depends on the instruction retiring beside
     // decode is recomputed in an extra execute clock (e_shift_redo_q); that
     // clock does not retire, so decode and fetch-ahead wait on the register.
-    wire decode_advance=!reset && !halted && decode_pending && (!exec_pending || (fetched_overlap_safe && !e_shift_redo_q));
+    wire decode_advance=!reset && !halted && decode_pending && !bank_stale && (!exec_pending || (fetched_overlap_safe && !e_shift_redo_q));
     // Immediate branches (ARM B/BL, Thumb B and Bcc) get their target in
     // decode: {branch, condition, target}. A taken one fetches the target
     // in its own execute clock instead of the clock after.
@@ -987,7 +1002,7 @@ module arm7tdmi_core #(
     wire load_fetch_ahead=load_finish && !(data_load && load_rd==4'hF) &&
         !(data_writeback && data_base_reg==4'hF);
     wire branch_fetch=exec_pending && e_branch && condition_pass(e_branch_cond,cpsr);
-    wire overlap_issue=TIMED_EXECUTION && !reset && !halted &&
+    wire overlap_issue=TIMED_EXECUTION && !reset && !halted && !bank_stale &&
         (load_fetch_ahead || branch_fetch || ((exec_pending || decode_pending) &&
         (!exec_pending || (fetched_overlap_safe && !e_shift_redo_q)) && (!decode_pending || d_safe))) &&
         !data_cycle && !block_cycle && !swap_active && !instr_fetch_pending &&
@@ -1249,6 +1264,7 @@ module arm7tdmi_core #(
                 logical_live[i]=rf_written[physical_from_code(rf_bank,4'(i))];
                 logical_aux[i]=rf_aux_newest[physical_from_code(rf_bank,4'(i))];
             end
+            rf_bank_d=rf_bank;
             d_rm_phys=physical_from_code(rf_bank,d_idx[7:4]);
             d_rn_phys=physical_from_code(rf_bank,d_idx[11:8]);
             sp_phys_q=physical_from_code(rf_bank,4'd13);lr_phys_q=physical_from_code(rf_bank,4'd14);
@@ -1293,6 +1309,9 @@ module arm7tdmi_core #(
     // stage operands from the current registers.
     task automatic sim_seed_operands;
         begin
+            // An injected instruction stands for one that was fetched and
+            // decoded: bank-derived registers have settled by then.
+            sim_refresh_live();
             thumb_instr_q=r[15][1] ? instr_reg[31:16] : instr_reg[15:0];
             fetched_rn_value=fetched_read_indices[11:8]==15 ? r[15]+(thumb ? 32'd4 : 32'd8) :
                 sim_logical(fetched_read_indices[11:8]);
@@ -2583,7 +2602,7 @@ module arm7tdmi_core #(
                     debug_data_instr <= instr;
                     data_cycle <= 1'b1;
                     load_rd <= rd;
-                    store_data_q <= shared_raw_rd;
+                    store_data_q <= shared_raw_rs;
                     data_load <= instr[20];
                     data_byte <= instr[7:4] == 4'b1101;
                     data_half <= (instr[7:4] == 4'b1011) || (instr[7:4] == 4'b1111);
@@ -2622,7 +2641,7 @@ module arm7tdmi_core #(
                     debug_data_instr <= instr;
                     data_cycle <= 1'b1;
                     load_rd <= rd;
-                    store_data_q <= shared_raw_rd;
+                    store_data_q <= shared_raw_rs;
                     data_load <= instr[20];
                     data_byte <= instr[22];
                     data_half <= 1'b0;
@@ -2833,13 +2852,15 @@ module arm7tdmi_core #(
             end
         end
 `ifdef GBK_SIM
-        if(reset===1'b0 && fiq_q!==(rf_bank==3'd1))
+        if(reset===1'b0 && bank_stale===1'b0 && fiq_q!==(rf_bank==3'd1))
             $fatal(1,"registered FIQ bank flag differs from bank %0d",rf_bank);
-        if(reset===1'b0 && (sp_phys_q!==physical_from_code(rf_bank,4'd13) || lr_phys_q!==physical_from_code(rf_bank,4'd14) ||
+        if(reset===1'b0 && bank_stale===1'b1 && exec_pending===1'b1)
+            $fatal(1,"instruction executing in the clock after a bank change (bank %0d -> %0d)",rf_bank_d,rf_bank);
+        if(reset===1'b0 && bank_stale===1'b0 && (sp_phys_q!==physical_from_code(rf_bank,4'd13) || lr_phys_q!==physical_from_code(rf_bank,4'd14) ||
             wb_main_sp_q!==(wb_main_en && wb_main_phys==sp_phys_q) || wb_aux_sp_q!==(wb_aux_en && wb_aux_phys==sp_phys_q) ||
             wb_main_lr_q!==(wb_main_en && wb_main_phys==lr_phys_q) || wb_aux_lr_q!==(wb_aux_en && wb_aux_phys==lr_phys_q)))
             $fatal(1,"registered SP/LR selects differ (bank %0d sp %0d lr %0d)",rf_bank,sp_phys_q,lr_phys_q);
-        if(reset===1'b0 && (d_rm_phys!==physical_from_code(rf_bank,d_idx[7:4]) || d_rn_phys!==physical_from_code(rf_bank,d_idx[11:8])))
+        if(reset===1'b0 && bank_stale===1'b0 && (d_rm_phys!==physical_from_code(rf_bank,d_idx[7:4]) || d_rn_phys!==physical_from_code(rf_bank,d_idx[11:8])))
             $fatal(1,"registered decode physical indices %0d/%0d differ from bank %0d indices %h",d_rm_phys,d_rn_phys,rf_bank,d_idx);
         if(reset===1'b0 && decode_advance===1'b1 && d_idx!==decode_read_indices(d_dec_word,thumb,1'b0))
             $fatal(1,"registered decode indices %h differ from %h",d_idx,decode_read_indices(d_dec_word,thumb,1'b0));
@@ -2888,23 +2909,23 @@ module arm7tdmi_core #(
             wb_main_phys<=main_write_physical;wb_main_idx<=main_write_index;wb_main_data<=main_write_data;
             wb_aux_en<=aux_write_enable && aux_write_physical<30;
             wb_aux_phys<=aux_write_physical;wb_aux_data<=aux_write_data;
-            wb_main_sp_q<=main_write_enable && main_write_physical<30 && main_write_physical==physical_from_code(rf_bank_next,4'd13);
-            wb_aux_sp_q<=aux_write_enable && aux_write_physical<30 && aux_write_physical==physical_from_code(rf_bank_next,4'd13);
-            wb_main_lr_q<=main_write_enable && main_write_physical<30 && main_write_physical==physical_from_code(rf_bank_next,4'd14);
-            wb_aux_lr_q<=aux_write_enable && aux_write_physical<30 && aux_write_physical==physical_from_code(rf_bank_next,4'd14);
+            wb_main_sp_q<=main_write_enable && main_write_physical<30 && main_write_physical==physical_from_code(rf_bank,4'd13);
+            wb_aux_sp_q<=aux_write_enable && aux_write_physical<30 && aux_write_physical==physical_from_code(rf_bank,4'd13);
+            wb_main_lr_q<=main_write_enable && main_write_physical<30 && main_write_physical==physical_from_code(rf_bank,4'd14);
+            wb_aux_lr_q<=aux_write_enable && aux_write_physical<30 && aux_write_physical==physical_from_code(rf_bank,4'd14);
         end else begin
             written_next=0;newest_next=0;
             wb_main_en<=0;wb_aux_en<=0;
             wb_main_sp_q<=0;wb_aux_sp_q<=0;wb_main_lr_q<=0;wb_aux_lr_q<=0;
         end
         rf_written<=written_next;rf_aux_newest<=newest_next;rf_bank<=rf_bank_next;
-        d_rm_phys<=physical_from_code(rf_bank_next,d_idx_next[7:4]);
-        sp_phys_q<=physical_from_code(rf_bank_next,4'd13);lr_phys_q<=physical_from_code(rf_bank_next,4'd14);
-        fiq_q<=rf_bank_next==3'd1;
-        d_rn_phys<=physical_from_code(rf_bank_next,d_idx_next[11:8]);
+        d_rm_phys<=physical_from_code(rf_bank,d_idx_next[7:4]);
+        sp_phys_q<=physical_from_code(rf_bank,4'd13);lr_phys_q<=physical_from_code(rf_bank,4'd14);
+        fiq_q<=rf_bank==3'd1;
+        d_rn_phys<=physical_from_code(rf_bank,d_idx_next[11:8]);
         for(integer i=0;i<15;i=i+1) begin
-            logical_live[i]<=written_next[physical_from_code(rf_bank_next,4'(i))];
-            logical_aux[i]<=newest_next[physical_from_code(rf_bank_next,4'(i))];
+            logical_live[i]<=written_next[physical_from_code(rf_bank,4'(i))];
+            logical_aux[i]<=newest_next[physical_from_code(rf_bank,4'(i))];
         end
     end
 endmodule
