@@ -1184,6 +1184,9 @@ module gba_memory_map #(
 `endif
                 else if (!dma_active && !cart_cpu_fast_ready) cart_cpu_response_valid <= 1;
             end else if (!cart_port_busy && !cart_cpu_response_valid && !cart_dma_response_valid) begin
+                // The idle port follows the candidate address; a request
+                // below latches it by setting busy (no decode on the load).
+                cart_addr <= (dma_active ? dma_addr : addr) - 32'h08000000;
 `ifdef GBK_GAMEPAK_NATIVE_BUS
                 if(native_cart)begin
                     if(dma_active && dma_req && native_dma_access)begin
@@ -1201,14 +1204,12 @@ module gba_memory_map #(
                     dma_addr[31:24] >= 8'h08 && dma_addr[31:24] <= 8'h0d && !dma_hit_eeprom) begin
                     cart_port_busy <= 1;
                     cart_owner_dma <= 1;
-                    cart_addr <= dma_addr - 32'h08000000;
                     // Graphics DMA streams should not displace CPU ROM code.
                     // Latch the hint with the address until this owner retires.
                     cart_streaming <= debug_dma_destination[31:24] == 8'h06;
                 end else if (!dma_active && req && !write && hit_cart && read_state != 4'd3) begin
                     cart_port_busy <= 1;
                     cart_owner_dma <= 0;
-                    cart_addr <= addr - 32'h08000000;
                     cart_streaming <= 0;
                 end
             end
