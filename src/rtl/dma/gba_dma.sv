@@ -170,8 +170,12 @@ module gba_dma (
     assign dma_req = (state == ST_READ) || (state == ST_WRITE);
     assign dma_write = state == ST_WRITE;
     assign dma_size = (sound_transfer || control[channel][10]) ? 2'b10 : 2'b01;
-    assign dma_addr = ((state == ST_READ) ? source[channel] : dest[channel]) &
-        ((sound_transfer || control[channel][10]) ? 32'hfffffffc : 32'hfffffffe);
+    // The active address (source while reading, destination while writing)
+    // is a register, so the memory map decodes it without the channel and
+    // state selection. Only bits 1:0 carry the unit alignment.
+    logic [31:0] addr_q;
+    wire word_unit = sound_transfer || control[channel][10];
+    assign dma_addr = {addr_q[31:2], word_unit ? 1'b0 : addr_q[1], 1'b0};
     assign dma_wdata = transfer_data;
     assign debug_source = source[channel];
     assign debug_destination = dest[channel];
@@ -199,6 +203,47 @@ module gba_dma (
         // FIFO requests remain levels, sampled again after each four-word
         // burst. Do not queue a stale extra burst while that burst is busy.
     end
+
+`ifdef GBK_SAVESTATE
+    wire start_allowed = !state_draining;
+`else
+    wire start_allowed = 1'b1;
+`endif
+    // Next active address, mirroring the transitions below. Candidates come
+    // from registers; dma_ready selects last.
+    wire [31:0] source_stepped = control[channel][8:7]==2'b01 ? source[channel] - unit_bytes :
+        control[channel][8:7]==2'b10 ? source[channel] : source[channel] + unit_bytes;
+    wire write_done = sound_transfer ? sound_remaining==1 : count[channel]==16'd1;
+    // Channel read next after a completed write (when the DMA stays busy).
+    wire [1:0] write_next_channel = write_done ? following_channel[1:0] :
+        (triggered_channel>=0 && triggered_channel<channel && start_allowed) ? triggered_channel[1:0] : channel;
+    wire [31:0] write_next_addr = write_next_channel==channel ? source_stepped : source[write_next_channel];
+    wire [31:0] ready_addr = state==ST_READ ? dest[channel] : write_next_addr;
+    // Starts from idle: an immediate-mode enable edge, else a trigger.
+    wire cfg_start = cfg_req && cfg_write && hit && cfg_offset>=8 && cfg_control_write && cfg_enable_rise &&
+        cfg_control_value[13:12]==0;
+    wire [1:0] cfg_start_channel = triggered_channel>=0 && triggered_channel<cfg_channel ? triggered_channel[1:0] : cfg_channel;
+    wire [31:0] cfg_start_addr = cfg_start_channel==cfg_channel ?
+        ({4'd0,programmed_source[cfg_channel]} & cfg_alignment) : source[cfg_start_channel];
+    wire cfg_access = cfg_req && cfg_write && hit;
+    logic [31:0] addr_next;
+    always_comb begin
+        addr_next = addr_q;
+        if (reset) addr_next = 32'd0;
+        else if (state != ST_IDLE) begin
+            if (dma_ready) addr_next = ready_addr;
+        end else if (cfg_access) begin
+            if (cfg_start) addr_next = cfg_start_addr;
+        end else if (triggered_channel >= 0)
+            addr_next = source[triggered_channel[1:0]];
+    end
+    always_ff @(posedge clk) addr_q <= addr_next;
+`ifdef GBK_SIM
+    always @(posedge clk) if (reset===1'b0 && state!=ST_IDLE &&
+        addr_q!==(state==ST_READ ? source[channel] : dest[channel]))
+        $fatal(1,"registered DMA address %h differs from channel %0d %s %h",addr_q,channel,
+            state==ST_READ ? "source" : "dest",state==ST_READ ? source[channel] : dest[channel]);
+`endif
 
     always_comb begin
         cfg_rdata = 32'b0;
