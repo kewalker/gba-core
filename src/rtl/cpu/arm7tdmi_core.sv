@@ -1099,7 +1099,14 @@ module arm7tdmi_core #(
     endfunction
     // The Rn and Rs ports serve the decode stage.
     wire [11:0] d_read_indices=d_idx;
-    wire [4:0] rf_rn_physical=d_rn_phys;
+    // Decode Rm/Rn ports read R0-R12 only: R0-R7 are shared, R8-R12 have a
+    // user and a FIQ copy, so the slot is the index and one registered bit.
+    // R13/R14 come from the SP/LR ports (registered addresses and selects).
+    reg fiq_q=0;
+    function automatic [4:0] phys_lo(input [3:0] index,input fiq);
+        phys_lo=fiq && index>=8 && index<13 ? 5'd5+index : {1'b0,index};
+    endfunction
+    wire [4:0] rf_rn_physical=phys_lo(d_read_indices[11:8],fiq_q);
     wire [4:0] rf_rs_physical=physical_from_code(rf_bank,d_read_indices[3:0]);
     // Memories words 18-33 (banked SP/LR) and 35-44 (inactive R8-R12) read
     // and write their own slots through the Rd port.
@@ -1121,7 +1128,7 @@ module arm7tdmi_core #(
         block_cycle && block_user_transfer ? physical_from_code(3'd0,shared_rd_index) :
         physical_from_code(rf_bank,shared_rd_index);
     wire [4:0] fetch_rm_index={1'b0,d_idx[7:4]};
-    wire [4:0] rf_rm_physical=d_rm_phys;
+    wire [4:0] rf_rm_physical=phys_lo(fetch_rm_index[3:0],fiq_q);
     wire [31:0] rf_rd_file=rf_read(rf_rd_physical,rf_written,rf_aux_newest,rf_main_rd[rf_rd_physical],rf_aux_rd[rf_rd_physical]);
     wire [31:0] rf_rd_value=wb_aux_en && wb_aux_phys==rf_rd_physical ? wb_aux_data :
         wb_main_en && wb_main_phys==rf_rd_physical ? wb_main_data : rf_rd_file;
@@ -1179,20 +1186,26 @@ module arm7tdmi_core #(
     wire rm_wa=wb_aux_en && wb_aux_phys==rf_rm_physical,rn_wa=wb_aux_en && wb_aux_phys==rf_rn_physical;
     wire rm_wm=wb_main_en && wb_main_phys==rf_rm_physical,rn_wm=wb_main_en && wb_main_phys==rf_rn_physical;
     wire rm_dec=!e_shift_redo_q && !rm_pc,rn_dec=!e_shift_redo_q && !rn_pc;
-    wire rm_file=rm_dec && !rm_wa && !rm_wm && logical_live[d_rm_idx];
-    wire rn_file=rn_dec && !rn_wa && !rn_wm && logical_live[d_rn_idx];
+    // R0-R12 from this port, R13/R14 from the SP/LR ports.
+    wire rm_lo=d_rm_idx<13,rn_lo=d_rn_idx<13;
+    wire rm_file=rm_dec && rm_lo && !rm_wa && !rm_wm && logical_live[d_rm_idx];
+    wire rn_file=rn_dec && rn_lo && !rn_wa && !rn_wm && logical_live[d_rn_idx];
     wire [31:0] shift_rm=({32{e_shift_redo_q}} & e_rm_value) |
         ({32{!e_shift_redo_q && rm_pc}} & (d_rm_raw_pc ? d_pc : d_pc_rm)) |
-        ({32{rm_dec && rm_wa}} & wb_aux_data) |
-        ({32{rm_dec && !rm_wa && rm_wm}} & wb_main_data) |
+        ({32{rm_dec && rm_lo && rm_wa}} & wb_aux_data) |
+        ({32{rm_dec && rm_lo && !rm_wa && rm_wm}} & wb_main_data) |
         ({32{rm_file && logical_aux[d_rm_idx]}} & rf_rm_aux_word) |
-        ({32{rm_file && !logical_aux[d_rm_idx]}} & rf_rm_main_word);
+        ({32{rm_file && !logical_aux[d_rm_idx]}} & rf_rm_main_word) |
+        ({32{rm_dec && d_rm_idx==4'd13}} & rf_sp_value) |
+        ({32{rm_dec && d_rm_idx==4'd14}} & rf_lr_value);
     wire [31:0] shift_rn=({32{e_shift_redo_q}} & e_rn_value) |
         ({32{!e_shift_redo_q && rn_pc}} & d_pc_rn) |
-        ({32{rn_dec && rn_wa}} & wb_aux_data) |
-        ({32{rn_dec && !rn_wa && rn_wm}} & wb_main_data) |
+        ({32{rn_dec && rn_lo && rn_wa}} & wb_aux_data) |
+        ({32{rn_dec && rn_lo && !rn_wa && rn_wm}} & wb_main_data) |
         ({32{rn_file && logical_aux[d_rn_idx]}} & rf_rn_aux_word) |
-        ({32{rn_file && !logical_aux[d_rn_idx]}} & rf_rn_main_word);
+        ({32{rn_file && !logical_aux[d_rn_idx]}} & rf_rn_main_word) |
+        ({32{rn_dec && d_rn_idx==4'd13}} & rf_sp_value) |
+        ({32{rn_dec && d_rn_idx==4'd14}} & rf_lr_value);
     wire [31:0] shift_word=e_shift_redo_q ? (thumb ? {16'd0,thumb_instr_q} : instr_reg) : d_dec_word;
     wire [34:0] d_preshift=decode_preshift(shift_word,thumb,1'b0,shift_rm,shift_rn);
     // Instructions whose shifted operand comes from decode; if the
@@ -1239,6 +1252,7 @@ module arm7tdmi_core #(
             d_rm_phys=physical_from_code(rf_bank,d_idx[7:4]);
             d_rn_phys=physical_from_code(rf_bank,d_idx[11:8]);
             sp_phys_q=physical_from_code(rf_bank,4'd13);lr_phys_q=physical_from_code(rf_bank,4'd14);
+            fiq_q=rf_bank==3'd1;
             wb_main_sp_q=wb_main_en && wb_main_phys==sp_phys_q;wb_aux_sp_q=wb_aux_en && wb_aux_phys==sp_phys_q;
             wb_main_lr_q=wb_main_en && wb_main_phys==lr_phys_q;wb_aux_lr_q=wb_aux_en && wb_aux_phys==lr_phys_q;
         end
@@ -2778,8 +2792,10 @@ module arm7tdmi_core #(
 `ifdef GBK_SAVESTATE
             fetched_read_indices<=d_read_indices;
             thumb_instr_q<=d_hw;
-            fetched_rm_value<=fetch_rm_index[3:0]==4'hf ? d_pc_rm : wb_forward(rf_rm_physical,rf_rm_value);
-            fetched_rn_value<=d_read_indices[11:8]==4'hf ? d_pc_rn : wb_forward(rf_rn_physical,rf_rn_value);
+            fetched_rm_value<=fetch_rm_index[3:0]==4'hf ? d_pc_rm : fetch_rm_index[3:0]==4'hd ? rf_sp_value :
+                fetch_rm_index[3:0]==4'he ? rf_lr_value : wb_forward(rf_rm_physical,rf_rm_value);
+            fetched_rn_value<=d_read_indices[11:8]==4'hf ? d_pc_rn : d_read_indices[11:8]==4'hd ? rf_sp_value :
+                d_read_indices[11:8]==4'he ? rf_lr_value : wb_forward(rf_rn_physical,rf_rn_value);
             fetched_rs_value<=wb_forward(rf_rs_physical,rf_rs_value);
             // The instruction retiring beside decode (overlap-safe) writes at
             // most its predicted main destination.
@@ -2817,6 +2833,8 @@ module arm7tdmi_core #(
             end
         end
 `ifdef GBK_SIM
+        if(reset===1'b0 && fiq_q!==(rf_bank==3'd1))
+            $fatal(1,"registered FIQ bank flag differs from bank %0d",rf_bank);
         if(reset===1'b0 && (sp_phys_q!==physical_from_code(rf_bank,4'd13) || lr_phys_q!==physical_from_code(rf_bank,4'd14) ||
             wb_main_sp_q!==(wb_main_en && wb_main_phys==sp_phys_q) || wb_aux_sp_q!==(wb_aux_en && wb_aux_phys==sp_phys_q) ||
             wb_main_lr_q!==(wb_main_en && wb_main_phys==lr_phys_q) || wb_aux_lr_q!==(wb_aux_en && wb_aux_phys==lr_phys_q)))
@@ -2882,6 +2900,7 @@ module arm7tdmi_core #(
         rf_written<=written_next;rf_aux_newest<=newest_next;rf_bank<=rf_bank_next;
         d_rm_phys<=physical_from_code(rf_bank_next,d_idx_next[7:4]);
         sp_phys_q<=physical_from_code(rf_bank_next,4'd13);lr_phys_q<=physical_from_code(rf_bank_next,4'd14);
+        fiq_q<=rf_bank_next==3'd1;
         d_rn_phys<=physical_from_code(rf_bank_next,d_idx_next[11:8]);
         for(integer i=0;i<15;i=i+1) begin
             logical_live[i]<=written_next[physical_from_code(rf_bank_next,4'(i))];
