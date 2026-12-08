@@ -727,7 +727,7 @@ module gba_system_top #(
 
     generate
         if (EXTERNAL_EWRAM) begin : external_ewram
-            // execution_clk is 66.56 MHz (fast CPU) or 12.288 MHz (legacy).
+            // execution_clk is 61.44 MHz (fast CPU) or 12.288 MHz (legacy).
             gba_ewram_cached_psram #(.CACHE_WORDS(64),.SLOW_CLOCK(1),.SDRAM_BACKEND(SDRAM_EWRAM),.BURST_FILL(EWRAM_BURST_FILL)) ewram (
                 .clk(execution_clk), .reset(reset_exec), .req(ewram_req), .write(ewram_write),
 `ifdef GBK_SAVESTATE

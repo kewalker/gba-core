@@ -40,7 +40,7 @@ module  mf_pllbase_0002(
 		.output_clock_frequency2("133.119993 MHz"),
 		.phase_shift2("0 ps"),
 		.duty_cycle2(50),
-		.output_clock_frequency3("66.560000 MHz"),
+		.output_clock_frequency3("61.440000 MHz"),
 		.phase_shift3("6573 ps"),
 		.duty_cycle3(50),
 		.output_clock_frequency4("133.119990 MHz"),

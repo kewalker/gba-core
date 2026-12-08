@@ -1,7 +1,7 @@
 // S-3511A-style cartridge GPIO/RTC. The calendar runs from the FPGA execution
 // clock, independently of guest HALT, STOP and reset. Host time is a bundled
 // event: the bridge holds its BCD words while a toggle crosses two flops.
-module gba_cartridge_rtc #(parameter integer CLOCK_HZ=66560000, parameter RTC_PERSISTENCE=0)(
+module gba_cartridge_rtc #(parameter integer CLOCK_HZ=61440000, parameter RTC_PERSISTENCE=0)(
     input wire clk,reset,
 `ifdef GBK_SAVESTATE
     input wire state_hold,state_write,

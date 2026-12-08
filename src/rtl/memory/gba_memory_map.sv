@@ -650,7 +650,7 @@ module gba_memory_map #(
         !native_cart &&
 `endif
         (addr[24:2]==23'h31 || addr[24:2]==23'h32) && (write || gpio_read_enable);
-    gba_cartridge_rtc #(.RTC_PERSISTENCE(RTC_PERSISTENCE),.CLOCK_HZ(FAST_CPU ? 66560000 : 12288000)) rtc(
+    gba_cartridge_rtc #(.RTC_PERSISTENCE(RTC_PERSISTENCE),.CLOCK_HZ(FAST_CPU ? 61440000 : 12288000)) rtc(
 `ifdef GBK_SAVESTATE
         .state_hold,.state_write(state_reg_write && state_reg_addr>=16'h0a00 && state_reg_addr<=16'h0a03),
         .state_addr(state_reg_addr[1:0]),.state_wdata(state_reg_wdata),.state_valid(state_rtc_valid),.state_rdata(state_rtc_rdata),
@@ -709,7 +709,7 @@ module gba_memory_map #(
 `endif
     assign save_export_locked=(EEPROM && save_eeprom===1'b1) ? eeprom_export_locked : flash_export_locked;
     generate if(EEPROM) begin : serial_save
-        gba_eeprom #(.PROGRAM_CYCLES(FAST_CPU ? 332800 : 61440)) device (
+        gba_eeprom #(.PROGRAM_CYCLES(FAST_CPU ? 307200 : 61440)) device (
 `ifdef GBK_SAVESTATE
             .state_hold,.state_write(state_reg_write && state_reg_addr>=16'h0910 && state_reg_addr<=16'h0913),
             .state_addr(state_reg_addr[1:0]),.state_wdata(state_reg_wdata),.state_valid(state_eeprom_valid),.state_rdata(state_eeprom_rdata),

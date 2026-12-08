@@ -76,13 +76,13 @@ module gba_serial #(
     wire cable_tick;
     generate if(FIXED_CABLE_CLOCK)begin : physical_cable_clock
         // Generate the native 16.777216 MHz cadence from the Pocket's
-        // 66.56 MHz execution clock independently of guest fast-forward
-        // (2048/8125 exactly).
+        // 61.44 MHz execution clock independently of guest fast-forward
+        // (2048/7500 exactly).
         reg [12:0] phase;
-        wire tick=phase>=13'd6077;
+        wire tick=phase>=13'd5452;
         always @(posedge clk)begin
             if(reset)phase<=0;
-            else phase<=tick ? phase-13'd6077 : phase+13'd2048;
+            else phase<=tick ? phase-13'd5452 : phase+13'd2048;
         end
         assign cable_tick=tick
 `ifdef GBK_SAVESTATE

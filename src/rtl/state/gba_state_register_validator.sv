@@ -2,7 +2,7 @@
 // machine schema. Feed only validated descriptor-order payload words. This
 // scanner never writes guest state; staged bytes remain locked until commit.
 module gba_state_register_validator #(
-    parameter integer TICK_DENOMINATOR=8125,
+    parameter integer TICK_DENOMINATOR=7500,
     parameter integer DISPLAY_LINE_CYCLES=1232
 )(
     input wire clk,reset,start,word_valid,
@@ -113,7 +113,7 @@ module gba_state_register_validator #(
                 word_data[7:4]<=14 && word_data[24:18]<=67 &&
                 (word_data[2:0]!=2 || word_data[7:4]!=0) &&
                 (word_data[2:0]!=3 || word_data[24:18]<=63));
-    assign parallel_reject[189]=(word_index[7:0]==8'd189) && !(word_data<=332800 && (word_data==0 || eeprom_state==0));
+    assign parallel_reject[189]=(word_index[7:0]==8'd189) && !(word_data<=307200 && (word_data==0 || eeprom_state==0));
     assign parallel_reject[190]=(word_index[7:0]==8'd190) && !(word_data[31:19]==0 && word_data[17:11]<56 &&
                 (word_data[9] || word_data[17:11]<8));
     assign parallel_reject[191]=(word_index[7:0]==8'd191) && !(word_data[31:16]==0 && (!rtc_active ||
@@ -357,7 +357,7 @@ module gba_state_register_validator #(
                 word_data[7:4]<=14 && word_data[24:18]<=67 &&
                 (word_data[2:0]!=2 || word_data[7:4]!=0) &&
                 (word_data[2:0]!=3 || word_data[24:18]<=63);
-            189:word_ok=word_ok && word_data<=332800 && (word_data==0 || eeprom_state==0);
+            189:word_ok=word_ok && word_data<=307200 && (word_data==0 || eeprom_state==0);
             190:word_ok=word_ok && word_data[31:19]==0 && word_data[17:11]<56 &&
                 (word_data[9] || word_data[17:11]<8);
             191:word_ok=word_ok && word_data[31:16]==0 && (!rtc_active ||
