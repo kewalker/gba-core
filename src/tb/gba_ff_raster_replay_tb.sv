@@ -80,14 +80,18 @@ module gba_ff_raster_replay_tb;
         repeat(n*228*308) @(posedge video_clk);
     endtask
 
-    // Real clocks, from one PLL: guest 39.936 MHz with its first edge
+    // Real clocks, from one PLL: guest 61.44 MHz with its first edge
     // 6.573 ns after the raster's, raster 12.288 MHz with the PPU's
     // 128/375 dot enable. Four guests share them: three run free at 1.6x,
-    // 1.9x and 2.38x (Max, a 30.8 us line), and one is locked to scanout
+    // 1.9x and 3.66x (Max, a 20.1 us line), and one is locked to scanout
     // with each line start swept across the guest clock edges around the
     // read of its entry. Every guest records new values every frame.
     localparam integer REAL_GUESTS=4,REAL_FRAMES=102,SETTLE_FRAMES=2;
     localparam realtime NEAR=2.0;
+    // At 61.44 MHz the guest clock is exactly five raster clocks with a
+    // 6.573 ns phase, so its edges never come within 2 ns of a read: a
+    // line start counts as at a read within one guest clock of it.
+    localparam realtime NEAR_START=16.5;
     reg real_clocks=0,real_cpu_clk=0,real_video_clk=0,real_reset=1,real_accelerated=1;
     initial begin
         wait(real_clocks);
@@ -95,7 +99,7 @@ module gba_ff_raster_replay_tb;
     end
     initial begin
         wait(real_clocks); #6.573;
-        forever begin real_cpu_clk=1; #12.52; real_cpu_clk=0; #12.52; end
+        forever begin real_cpu_clk=1; #8.138; real_cpu_clk=0; #8.138; end
     end
     reg [8:0] real_phase=0,rx=0; reg [7:0] ry=0;
     integer real_frames=0;
@@ -123,7 +127,7 @@ module gba_ff_raster_replay_tb;
             .accelerated(real_accelerated),.live,
             .video_clk(real_video_clk),.video_reset(real_reset),.host_position({ry,rx}),.drawn);
         if(g<3) begin : free
-            localparam integer LINE=g==0 ? 1833 : g==1 ? 1543 : 1232;
+            localparam integer LINE=g==0 ? 2820 : g==1 ? 2375 : 1232;
             integer count=0;
             assign advance=count==LINE-1;
             always @(posedge real_cpu_clk) if(!real_reset) count<=advance ? 0 : count+1;
@@ -161,7 +165,7 @@ module gba_ff_raster_replay_tb;
                 writes[line]=writes[line]+1;
             end
             if(dut.line_start && line<160) begin
-                if($realtime-last_read[line]<NEAR) near[g]=near[g]+1;
+                if($realtime-last_read[line]<NEAR_START) near[g]=near[g]+1;
                 last_start[line]=$realtime;
                 if(!dut.write_enable) postponed[g]=postponed[g]+1;
             end
@@ -187,7 +191,7 @@ module gba_ff_raster_replay_tb;
         always @(posedge real_video_clk) if(!real_reset) begin
             if(dut.read_enable) begin
                 if($realtime-last_write[dut.next_line]<NEAR) collisions[g]=collisions[g]+1;
-                if($realtime-last_start[dut.next_line]<NEAR) near[g]=near[g]+1;
+                if($realtime-last_start[dut.next_line]<NEAR_START) near[g]=near[g]+1;
                 last_read[dut.next_line]=$realtime;
             end
             if(dut.use_replay && rx<240 && ry<160) begin

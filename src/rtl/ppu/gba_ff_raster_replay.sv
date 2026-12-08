@@ -28,7 +28,7 @@
 // window open before the read. A record due while the guest sees sampling
 // waits for the window to close and then records the registers as they
 // stand. That is under a microsecond into a guest line, which takes at least
-// 1232 execution clocks (30.8 us), so the record still lands on its own line.
+// 1232 execution clocks (20.1 us), so the record still lands on its own line.
 module gba_ff_raster_replay #(parameter integer WIDTH=176, parameter integer REPLAY_DOT=254) (
     input wire cpu_clk,cpu_reset,
     input wire [7:0] guest_line,
