@@ -326,6 +326,9 @@ module gba_system_top #(
     logic [15:0] ppu_winin, ppu_winout;
     wire [15:0] ppu_bldcnt,ppu_bldalpha,ppu_bldy,ppu_second_palette_rdata;
     wire [8:0] ppu_second_palette_read_addr;
+    // Fast-forward palette replay (gba_memory_map, gba_ff_raster_replay).
+    wire [41:0] ff_palette_live,ff_palette_drawn;
+    wire ff_palette_replaying;
     logic        ewram_ready;
     logic [31:0] ewram_rdata;
     logic        ewram_req, ewram_write;
@@ -557,6 +560,7 @@ module gba_system_top #(
         .ppu_win0h, .ppu_win1h, .ppu_win0v, .ppu_win1v,
         .ppu_winin, .ppu_winout,
         .ppu_bldcnt,.ppu_bldalpha,.ppu_bldy,.ppu_second_palette_read_addr,.ppu_second_palette_rdata,
+        .ff_palette_live,.ff_palette_drawn,.ff_palette_replaying,
         .ewram_ready, .ewram_rdata, .ewram_req, .ewram_write,
         .ewram_addr, .ewram_wdata, .ewram_size, .controller_keys(controller_keys[9:0]),
         .save_sram, .save_flash512, .save_eeprom, .cart_large, .save_eeprom_large, .save_load_write, .save_load_addr, .save_load_wdata,
@@ -798,25 +802,27 @@ module gba_system_top #(
     wire [15:0] draw_bg2pc;
     wire [15:0] draw_bg3pa;
     wire [15:0] draw_bg3pc;
-    localparam integer DRAW_WIDTH=488;
-    wire [DRAW_WIDTH-1:0] draw_live={ppu_dispcnt,ppu_mosaic,ppu_bg0cnt,ppu_bg1cnt,ppu_bg2cnt,ppu_bg3cnt,ppu_bg0hofs,ppu_bg0vofs,ppu_bg1hofs,ppu_bg1vofs,ppu_bg2hofs,ppu_bg2vofs,ppu_bg3hofs,ppu_bg3vofs,ppu_win0h,ppu_win1h,ppu_win0v,ppu_win1v,ppu_winin,ppu_winout,ppu_bldcnt,ppu_bldalpha,ppu_bldy,ppu_bg2x,ppu_bg2y,ppu_bg3x,ppu_bg3y,ppu_bg2pa,ppu_bg2pc,ppu_bg3pa,ppu_bg3pc};
+    localparam integer DRAW_WIDTH=530;
+    wire [DRAW_WIDTH-1:0] draw_live={ppu_dispcnt,ppu_mosaic,ppu_bg0cnt,ppu_bg1cnt,ppu_bg2cnt,ppu_bg3cnt,ppu_bg0hofs,ppu_bg0vofs,ppu_bg1hofs,ppu_bg1vofs,ppu_bg2hofs,ppu_bg2vofs,ppu_bg3hofs,ppu_bg3vofs,ppu_win0h,ppu_win1h,ppu_win0v,ppu_win1v,ppu_winin,ppu_winout,ppu_bldcnt,ppu_bldalpha,ppu_bldy,ppu_bg2x,ppu_bg2y,ppu_bg3x,ppu_bg3y,ppu_bg2pa,ppu_bg2pc,ppu_bg3pa,ppu_bg3pc,ff_palette_live};
     wire [DRAW_WIDTH-1:0] draw_state;
     // The VRAM scheduler routes by the live BG mode, so the PPU keeps it too.
     wire [15:0] draw_dispcnt_replayed;
     assign draw_dispcnt={draw_dispcnt_replayed[15:3],ppu_dispcnt[2:0]};
-    assign {draw_dispcnt_replayed,draw_mosaic,draw_bg0cnt,draw_bg1cnt,draw_bg2cnt,draw_bg3cnt,draw_bg0hofs,draw_bg0vofs,draw_bg1hofs,draw_bg1vofs,draw_bg2hofs,draw_bg2vofs,draw_bg3hofs,draw_bg3vofs,draw_win0h,draw_win1h,draw_win0v,draw_win1v,draw_winin,draw_winout,draw_bldcnt,draw_bldalpha,draw_bldy,draw_bg2x,draw_bg2y,draw_bg3x,draw_bg3y,draw_bg2pa,draw_bg2pc,draw_bg3pa,draw_bg3pc}=draw_state;
+    assign {draw_dispcnt_replayed,draw_mosaic,draw_bg0cnt,draw_bg1cnt,draw_bg2cnt,draw_bg3cnt,draw_bg0hofs,draw_bg0vofs,draw_bg1hofs,draw_bg1vofs,draw_bg2hofs,draw_bg2vofs,draw_bg3hofs,draw_bg3vofs,draw_win0h,draw_win1h,draw_win0v,draw_win1v,draw_winin,draw_winout,draw_bldcnt,draw_bldalpha,draw_bldy,draw_bg2x,draw_bg2y,draw_bg3x,draw_bg3y,draw_bg2pa,draw_bg2pc,draw_bg3pa,draw_bg3pc,ff_palette_drawn}=draw_state;
 `ifdef GBK_FAST_FORWARD
     generate if(FAST_CPU && NATIVE_TIMING) begin : ff_raster_replay
         gba_ff_raster_replay #(.WIDTH(DRAW_WIDTH)) replay(.cpu_clk(execution_clk),.cpu_reset(reset_exec),
             .guest_line(guest_display_position[16:9]),
             .accelerated(fast_forward===1'b1 || fast_forward_realign===1'b1),
             .live(draw_live),.video_clk(clk),.video_reset(reset_video),
-            .host_position(host_display_position),.drawn(draw_state));
+            .host_position(host_display_position),.drawn(draw_state),.replaying(ff_palette_replaying));
     end else begin : ff_raster_live
         assign draw_state=draw_live;
+        assign ff_palette_replaying=1'b0;
     end endgenerate
 `else
     assign draw_state=draw_live;
+    assign ff_palette_replaying=1'b0;
 `endif
 
     // The PPU's timing and RGB/sync outputs are the Pocket video stream, so

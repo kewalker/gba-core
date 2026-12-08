@@ -176,6 +176,12 @@ module gba_memory_map #(
     output logic [15:0] ppu_bldcnt, ppu_bldalpha, ppu_bldy,
     input wire [8:0] ppu_second_palette_read_addr,
     output wire [15:0] ppu_second_palette_rdata,
+    // Fast-forward palette replay: the tracked palette word (execution
+    // clock) and the replayed record to draw with (raster side), as
+    // {high valid, low valid, word address, value}.
+    output wire [41:0] ff_palette_live,
+    input wire [41:0] ff_palette_drawn,
+    input wire ff_palette_replaying,
     input  logic        ewram_ready,
     input  logic [31:0] ewram_rdata,
     output logic        ewram_req,
@@ -1290,13 +1296,66 @@ module gba_memory_map #(
         : (req && write && hit_pal);
     // Mirror palette entry zero for the final mode-2 window mux. Both
     // CPU and DMA byte enables follow the physical palette write port.
+    logic [15:0] backdrop_live;
     always_ff @(posedge clk) begin
-        if (reset) ppu_backdrop_color <= 0;
+        if (reset) backdrop_live <= 0;
         else if (pal_ram_write && pal_ram_addr == 0) begin
-            if (pal_ram_byteena[0]) ppu_backdrop_color[7:0] <= pal_ram_wdata[7:0];
-            if (pal_ram_byteena[1]) ppu_backdrop_color[15:8] <= pal_ram_wdata[15:8];
+            if (pal_ram_byteena[0]) backdrop_live[7:0] <= pal_ram_wdata[7:0];
+            if (pal_ram_byteena[1]) backdrop_live[15:8] <= pal_ram_wdata[15:8];
         end
     end
+    // Fast-forward palette replay. Games draw gradients by rewriting a
+    // palette word in every visible line's HBlank (HBlank DMA). During
+    // fast-forward the guest's lines do not line up with scanout's, so the
+    // live word shows other lines' colours in bands. Track one palette word
+    // written in a visible line's HBlank, with a shadow of its bytes; the
+    // replay records it with each guest line, and scanout draws that word
+    // with the value its own guest line began with. The word is released
+    // after a frame without such writes to it. Known bytes mirror the
+    // palette RAM exactly (same writes, same byte enables).
+    logic ffp_valid,ffp_seen;
+    logic [7:0] ffp_addr;
+    logic [31:0] ffp_value;
+    logic [3:0] ffp_known;
+    wire ffp_hit=ffp_valid && pal_ram_addr==ffp_addr;
+    wire ffp_line_write=!display_vblank && display_hblank;
+    wire ffp_take=pal_ram_write && (ffp_hit || (!ffp_valid && ffp_line_write));
+    wire ffp_frame_end=vblank_trigger;
+    always_ff @(posedge clk) begin
+        if (reset
+`ifdef GBK_SAVESTATE
+            || state_frozen
+`endif
+            ) begin
+            ffp_valid <= 0; ffp_seen <= 0; ffp_known <= 0; ffp_addr <= 0; ffp_value <= 0;
+        end else begin
+            if (ffp_frame_end) begin
+                ffp_seen <= 0;
+                if (!ffp_seen) ffp_valid <= 0;
+            end
+            if (ffp_take) begin
+                for (integer b = 0; b < 4; b = b + 1)
+                    if (pal_ram_byteena[b]) ffp_value[b*8+:8] <= pal_ram_wdata[b*8+:8];
+                ffp_known <= (ffp_hit ? ffp_known : 4'b0) | pal_ram_byteena;
+                ffp_addr <= pal_ram_addr;
+                ffp_valid <= 1;
+                if (ffp_line_write && !ffp_frame_end) ffp_seen <= 1;
+            end
+        end
+    end
+    assign ff_palette_live={ffp_valid && &ffp_known[3:2],ffp_valid && &ffp_known[1:0],ffp_addr,ffp_value};
+    wire ffp_on=ff_palette_replaying===1'b1;
+    wire [7:0] ffp_draw_addr=ff_palette_drawn[39:32];
+    wire [1:0] ffp_draw_halves=ff_palette_drawn[41:40];
+    wire [31:0] ffp_draw_value=ff_palette_drawn[31:0];
+    assign ppu_backdrop_color=ffp_on && ffp_draw_halves[0] && ffp_draw_addr==8'd0 ? ffp_draw_value[15:0] : backdrop_live;
+    // Halves of a palette RAM word that take the replayed value.
+    function automatic [1:0] ffp_match(input on,input [7:0] word,input [7:0] addr,input [1:0] halves);
+        ffp_match=on && word==addr ? halves : 2'b00;
+    endfunction
+    function automatic [31:0] ffp_word(input [1:0] take,input [31:0] value,input [31:0] word);
+        ffp_word={take[1] ? value[31:16] : word[31:16],take[0] ? value[15:0] : word[15:0]};
+    endfunction
     assign pal_bg_render_addr = (ppu_dispcnt[2:0] == 3'd4)
         // Bitmap lookup is an entry index; the physical palette port uses
         // a byte offset, like the text BG lookup. Preserve index bit zero
@@ -1359,7 +1418,6 @@ module gba_memory_map #(
         .cpu_clk(clk),.cpu_write(pal_ram_write),.cpu_addr(pal_ram_addr),
         .cpu_wdata(pal_ram_wdata),.cpu_byteena(pal_ram_byteena),.cpu_rdata(),
         .ppu_clk(render_clk),.ppu_addr({1'b0,second_palette_addr[8:2]}),.ppu_rdata(second_palette_word));
-    assign ppu_second_palette_rdata=second_palette_half[1] ? second_palette_word[31:16] : second_palette_word[15:0];
     // A second copy supplies the OBJ palette without stealing the BG read
     // port. Both copies receive every CPU and DMA palette write.
     gba_pocket_palette obj_palette_storage (
@@ -1369,9 +1427,39 @@ module gba_memory_map #(
         .ppu_addr({1'b1, ppu_obj_palette_read_addr[8:2]}),
         .ppu_rdata(pal_obj_ppu_rdata)
     );
+    // Replay override flags, staged beside each RAM's registered address
+    // and registered output, so the word and its flags arrive together.
+    logic [1:0] ffp_bg_take_a,ffp_bg_take_b,ffp_second_take_a,ffp_second_take_b,ffp_obj_take_a,ffp_obj_take_b;
+    always_ff @(posedge render_clk) begin
+        if (render_reset) begin
+            ffp_bg_take_a <= 0; ffp_bg_take_b <= 0;
+            ffp_second_take_a <= 0; ffp_second_take_b <= 0;
+            ffp_obj_take_a <= 0; ffp_obj_take_b <= 0;
+        end else begin
+            ffp_bg_take_a <= ffp_match(ffp_on,{1'b0,pal_bg_render_addr_stage[8:2]},ffp_draw_addr,ffp_draw_halves);
+            ffp_second_take_a <= ffp_match(ffp_on,{1'b0,second_palette_addr[8:2]},ffp_draw_addr,ffp_draw_halves);
+            ffp_obj_take_a <= ffp_match(ffp_on,{1'b1,ppu_obj_palette_read_addr[8:2]},ffp_draw_addr,ffp_draw_halves);
+            ffp_bg_take_b <= ffp_bg_take_a;
+            ffp_second_take_b <= ffp_second_take_a;
+            ffp_obj_take_b <= ffp_obj_take_a;
+        end
+    end
+    wire [31:0] pal_ppu_word=ffp_word(ffp_bg_take_b,ffp_draw_value,pal_ppu_rdata);
+    wire [31:0] pal_obj_ppu_word=ffp_word(ffp_obj_take_b,ffp_draw_value,pal_obj_ppu_rdata);
+    wire [31:0] second_palette_ppu_word=ffp_word(ffp_second_take_b,ffp_draw_value,second_palette_word);
+    assign ppu_second_palette_rdata=second_palette_half[1] ? second_palette_ppu_word[31:16] : second_palette_ppu_word[15:0];
+`ifdef GBK_SIM
+    // The tracked word's known bytes equal the palette RAM's.
+    always @(posedge clk) if (reset === 1'b0 && ffp_valid === 1'b1)
+        for (integer b = 0; b < 4; b = b + 1)
+            if (ffp_known[b] && palette_storage.mem[ffp_addr][b*8+:8] !== ffp_value[b*8+:8])
+                $fatal(1, "fast-forward palette shadow byte %0d of word %0d is %h, palette RAM %h",
+                    b, ffp_addr, ffp_value[b*8+:8], palette_storage.mem[ffp_addr][b*8+:8]);
+`endif
 `else
     assign debug_irq_vector_write_data = 32'b0;
     assign ppu_backdrop_color = pal[0][15:0];
+    assign ff_palette_live = 42'd0;
     assign debug_irq_vector_write_status = 16'b0;
     assign debug_probe_iwram_index = 13'b0;
     assign debug_probe_iwram_rdata = 32'b0;
@@ -1907,7 +1995,7 @@ module gba_memory_map #(
                 : pal[ppu_palette_read_addr[8:1]][15:0];
 `else
         ppu_palette_rdata <= pal_bg_half_select
-            ? pal_ppu_rdata[31:16] : pal_ppu_rdata[15:0];
+            ? pal_ppu_word[31:16] : pal_ppu_word[15:0];
 `endif
     end
 
@@ -1973,9 +2061,9 @@ module gba_memory_map #(
         ppu_oam_data_flat = 8192'd0;
 `ifdef GBK_POCKET
         ppu_bg_palette_rdata = pal_bg_half_select
-            ? pal_ppu_rdata[31:16] : pal_ppu_rdata[15:0];
+            ? pal_ppu_word[31:16] : pal_ppu_word[15:0];
         ppu_obj_palette_rdata = pal_obj_half_pipeline[1]
-            ? pal_obj_ppu_rdata[31:16] : pal_obj_ppu_rdata[15:0];
+            ? pal_obj_ppu_word[31:16] : pal_obj_ppu_word[15:0];
 `else
         if (ppu_bg_palette_read_addr[8:1] < 256)
             ppu_bg_palette_rdata = ppu_bg_palette_read_addr[0]

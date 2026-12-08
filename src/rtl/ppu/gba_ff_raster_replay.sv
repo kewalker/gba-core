@@ -28,7 +28,8 @@ module gba_ff_raster_replay #(parameter integer WIDTH=176, parameter integer REP
     input wire [WIDTH-1:0] live, // cpu_clk registers
     input wire video_clk,video_reset,
     input wire [16:0] host_position, // {line, dot}, video_clk
-    output wire [WIDTH-1:0] drawn
+    output wire [WIDTH-1:0] drawn,
+    output wire replaying // video_clk: drawn comes from the record
 );
 
     // One entry per visible guest line, written as the line begins: the
@@ -62,4 +63,5 @@ module gba_ff_raster_replay #(parameter integer WIDTH=176, parameter integer REP
         end
     end
     assign drawn=use_replay ? read_data : live;
+    assign replaying=use_replay;
 endmodule
