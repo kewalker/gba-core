@@ -6,7 +6,7 @@
         "gba"
       ],
       "shortname": "GBA",
-      "description": "BitBird GBA: Game Boy Advance compatible openFPGA core.",
+      "description": "BitBird GBA: plays GBA cartridges and ROMs from the SD card.",
       "author": "BitBird",
       "url": "https://github.com/kewalker/gba-core",
       "version": "0.4.0",

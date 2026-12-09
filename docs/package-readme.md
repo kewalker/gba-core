@@ -1,6 +1,8 @@
 # GBA by BitBird — 0.4.0
 
-Game Boy Advance compatible openFPGA core for Analogue Pocket.
+Game Boy Advance compatible openFPGA core for Analogue Pocket. Plays GBA
+cartridges directly (Play Cartridge), with saves written back to the cart,
+as well as ROMs from the SD card.
 
 Merge the supplied Cores, Platforms and Assets folders into your Pocket card.
 Back up first; do not replace entire card folders or erase existing saves.

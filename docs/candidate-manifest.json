@@ -23,7 +23,7 @@
     },
     {
       "path": "src/fpga/ap_core.qsf",
-      "sha256": "c932cb02ae21c8beb52df9c36c6888505a7724076fcf39c4e28cd4a7a6f3e458",
+      "sha256": "3dc62f7cbe95b00f58bdb00b055323843ff3e076477f82be0ed645ac455f634e",
       "kind": "qualified-source"
     },
     {
@@ -118,7 +118,7 @@
     },
     {
       "path": "src/fpga/core/mf_pllbase/mf_pllbase_0002.v",
-      "sha256": "746df6b251f7724eb78c0060f3f63f79f944397019c154ffde7906d2fb3c2493",
+      "sha256": "e951dee5ee4de6f853a268dabefe4fcc49d07128fc48e36f66c244ed1cb7931e",
       "kind": "qualified-source"
     },
     {
@@ -693,7 +693,7 @@
     },
     {
       "path": "pocket/Cores/BitBird.GBA/core.json",
-      "sha256": "f2cb056e6b3989088be5e231cd5a38dfb72c4c2e15af7060abaa9d820a7f065f",
+      "sha256": "e5573309fe96d343df3cede038ca2cea1ba49e47b050542d5a863827abe423fa",
       "kind": "release-metadata"
     },
     {

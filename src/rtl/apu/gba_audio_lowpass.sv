@@ -4,8 +4,11 @@
 // 24 kHz fold back as grit and each step lands up to a sample early or late.
 // Games commonly mix Direct Sound at about 13 kHz, so the held steps also
 // carry mirror images of the music between about 6 and 13 kHz.
-// Two cascaded one-pole stages smooth the mix before it is sampled, as the
-// GBA's own analog output filter does.
+// Two cascaded one-pole stages smooth the mix before it is sampled. The
+// cutoff was chosen by ear on hardware, not measured from a GBA's analog
+// output, which differs between models and between speaker and headphones.
+// Real hardware also requantizes the mix to 9 bits at 32.768 kHz (PWM);
+// that stage is not modelled, so this output is somewhat cleaner.
 //
 // Each stage moves 1/128 of the way to its input per update: y += x - y/128
 // on a value kept with seven fraction bits. The first stage updates every
