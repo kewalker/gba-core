@@ -15,12 +15,20 @@
 //
 // The write side runs on the guest execution clock, the read side on the
 // raster clock. The PPU reads the RAM's registered output directly, with no
-// fabric copy: the read address moves to the next line at dot REPLAY_DOT,
-// just after the guest HBlank edge (dot 252) where the live values step at
-// 1x, so like the live registers the replayed values change in HBlank. If the
-// guest rewrites the entry being drawn, the rest of that line shows the same
-// line of the newer guest frame; a write in the very clock of a read can
-// corrupt that one read.
+// fabric copy. The RAM is read once per scanout line, at dot REPLAY_DOT, just
+// after the guest HBlank edge (dot 252) where the live values step at 1x, and
+// its output holds that record until the next line's read: each scanout line
+// shows the record read in the preceding HBlank, so like the live registers
+// the replayed values change only in HBlank. A newer guest frame's record for
+// a line already being drawn shows from the next displayed frame.
+//
+// The write side never writes an entry while it is being sampled. The raster
+// side holds sampling from the dot before the read to the dot after it; each
+// dot lasts at least two raster clocks (native timing), so the guest sees the
+// window open before the read. A record due while the guest sees sampling
+// waits for the window to close and then records the registers as they
+// stand. That is under a microsecond into a guest line, which takes at least
+// 1232 execution clocks (30.8 us), so the record still lands on its own line.
 module gba_ff_raster_replay #(parameter integer WIDTH=176, parameter integer REPLAY_DOT=254) (
     input wire cpu_clk,cpu_reset,
     input wire [7:0] guest_line,
@@ -31,20 +39,36 @@ module gba_ff_raster_replay #(parameter integer WIDTH=176, parameter integer REP
     output wire [WIDTH-1:0] drawn
 );
 
-    // One entry per visible guest line, written as the line begins: the
-    // frame reload and the previous line's step have landed by then.
+    // One entry per visible guest line, written as the line begins, or when
+    // the sampling window closes if it is open then: the frame reload and the
+    // previous line's step have landed by then.
     (* ramstyle = "M10K, no_rw_check" *) reg [WIDTH-1:0] lines[0:255];
     reg [7:0] guest_line_previous=0;
+    wire line_start=guest_line!=guest_line_previous;
+    // The raster side's sampling window, seen three stages late. A record
+    // due inside it is held in write_pending until it closes.
+    reg sampling=0;
+    (* preserve, dont_merge, altera_attribute="-name AUTO_SHIFT_REGISTER_RECOGNITION OFF; -name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [2:0] sampling_sync=0;
+    reg write_pending=0;
+    wire write_due=!cpu_reset && (line_start || write_pending) && guest_line<8'd160;
+    wire write_enable=write_due && !sampling_sync[2];
     always @(posedge cpu_clk) begin
         guest_line_previous<=cpu_reset ? 8'd0 : guest_line;
-        if(!cpu_reset && guest_line!=guest_line_previous && guest_line<8'd160)
+        sampling_sync<={sampling_sync[1:0],sampling};
+        write_pending<=write_due && sampling_sync[2];
+        if(write_enable)
             lines[guest_line]<=live;
     end
 
     wire [7:0] host_line=host_position[16:9];
     wire [8:0] host_dot=host_position[8:0];
-    // From REPLAY_DOT on, the PPU's next line is the one to prepare.
-    wire [7:0] read_line=host_dot>=9'(REPLAY_DOT) ? (host_line>=8'd227 ? 8'd0 : host_line+1'b1) : host_line;
+    // The PPU's next line, the one this line's HBlank prepares.
+    wire [7:0] next_line=host_line>=8'd227 ? 8'd0 : host_line+1'b1;
+    // One read per line, on the first clock of dot REPLAY_DOT. The RAM output
+    // holds it until the next line's read.
+    reg read_done=0;
+    wire read_enable=host_dot==9'(REPLAY_DOT) && !read_done;
     reg [WIDTH-1:0] read_data;
     reg accelerated_cpu=0;
     always @(posedge cpu_clk) accelerated_cpu<=cpu_reset ? 1'b0 : accelerated;
@@ -52,7 +76,11 @@ module gba_ff_raster_replay #(parameter integer WIDTH=176, parameter integer REP
     reg [1:0] accelerated_sync;
     reg use_replay;
     always @(posedge video_clk) begin
-        read_data<=lines[read_line];
+        if(read_enable) read_data<=lines[next_line];
+        read_done<=host_dot==9'(REPLAY_DOT);
+        // Registered, so it rises a clock into the dot before the read and
+        // falls a clock into the dot after it.
+        sampling<=host_dot>=9'(REPLAY_DOT-1) && host_dot<=9'(REPLAY_DOT);
         if(video_reset) begin
             accelerated_sync<=0;use_replay<=0;
         end else begin
