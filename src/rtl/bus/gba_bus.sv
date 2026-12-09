@@ -57,6 +57,8 @@ module gba_bus #(
     input wire [3:0] link_pins_in,
     output wire [3:0] link_pins_out,link_pins_dir,
     output wire signed [15:0] audio_left, audio_right,
+    // One guest (16.777216 MHz) cycle; constant 1 without the fast CPU.
+    output wire guest_tick,
     output wire [287:0] debug_cycle_profile,
     output wire [319:0] debug_stall_profile,
     input  logic bios_load_clk, bios_load_reset,
@@ -338,6 +340,7 @@ module gba_bus #(
     wire [31:0] research_fetch_pc;
 `endif
     wire cpu_allow,dma_allow,gba_tick;
+    assign guest_tick=FAST_CPU ? gba_tick : 1'b1;
     wire io_tick_hold;
     wire timing_code,timing_thumb,timing_exec,timing_irq,timing_refill;
     wire [3:0] timing_internal_cycles;

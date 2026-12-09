@@ -329,6 +329,7 @@ module gba_system_top #(
     // Fast-forward palette replay (gba_memory_map, gba_ff_raster_replay).
     wire [41:0] ff_palette_live,ff_palette_drawn;
     wire ff_palette_replaying;
+    wire bus_guest_tick;
     logic        ewram_ready;
     logic [31:0] ewram_rdata;
     logic        ewram_req, ewram_write;
@@ -424,9 +425,14 @@ module gba_system_top #(
     wire save_flash512;
 `ifdef GBK_FAST_FORWARD
     wire signed [15:0] guest_audio_left,guest_audio_right;
+    // Smooth the mix per guest cycle before the 48 kHz output samples it
+    // (gba_audio_lowpass); muting still acts at once.
+    wire signed [15:0] smooth_audio_left,smooth_audio_right;
+    gba_audio_lowpass audio_lowpass(.clk(execution_clk),.reset(reset_exec),.enable(bus_guest_tick),
+        .in_left(guest_audio_left),.in_right(guest_audio_right),.out_left(smooth_audio_left),.out_right(smooth_audio_right));
     wire fast_audio_muted=(fast_forward===1'b1 && fast_forward_mute===1'b1) || stop_resync_pause;
-    assign audio_left=fast_audio_muted ? 16'sd0 : guest_audio_left;
-    assign audio_right=fast_audio_muted ? 16'sd0 : guest_audio_right;
+    assign audio_left=fast_audio_muted ? 16'sd0 : smooth_audio_left;
+    assign audio_right=fast_audio_muted ? 16'sd0 : smooth_audio_right;
 `endif
 `ifdef GBK_GAMEPAK_RETAIL_CATALOG
     wire signature_sram,signature_eeprom,signature_flash512,signature_flash1m;
@@ -560,7 +566,7 @@ module gba_system_top #(
         .ppu_win0h, .ppu_win1h, .ppu_win0v, .ppu_win1v,
         .ppu_winin, .ppu_winout,
         .ppu_bldcnt,.ppu_bldalpha,.ppu_bldy,.ppu_second_palette_read_addr,.ppu_second_palette_rdata,
-        .ff_palette_live,.ff_palette_drawn,.ff_palette_replaying,
+        .ff_palette_live,.ff_palette_drawn,.ff_palette_replaying,.guest_tick(bus_guest_tick),
         .ewram_ready, .ewram_rdata, .ewram_req, .ewram_write,
         .ewram_addr, .ewram_wdata, .ewram_size, .controller_keys(controller_keys[9:0]),
         .save_sram, .save_flash512, .save_eeprom, .cart_large, .save_eeprom_large, .save_load_write, .save_load_addr, .save_load_wdata,

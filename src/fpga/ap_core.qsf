@@ -765,6 +765,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/interrupts/gba_interrupts.
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/dma/gba_dma.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/apu/gba_apu.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/apu/gba_psg.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/apu/gba_audio_lowpass.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/apu/gba_audio_output.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/memory/gba_cartridge.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/memory/gba_cartridge_psram.sv
