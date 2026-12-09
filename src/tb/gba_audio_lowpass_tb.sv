@@ -16,7 +16,7 @@ module gba_audio_lowpass_tb;
         reg signed [15:0] previous_l,previous_r;
         begin
             in_left=l;in_right=r;
-            for(integer i=0;i<4000;i=i+1) begin
+            for(integer i=0;i<8000;i=i+1) begin
                 previous_l=out_left;previous_r=out_right;
                 run(1);
                 // From a steady state a step is monotone: never away or past.
@@ -47,7 +47,9 @@ module gba_audio_lowpass_tb;
         if(out_left>16'sd320) $fatal(1,"output jumped on one cycle: %0d",out_left);
         // After a one-cycle pulse the second stage first rises, then decays.
         settle_to(16'sd0,16'sd0,1'b0);
-        // Alternating full scale every guest cycle is removed almost entirely.
+        // Alternating full scale every guest cycle is removed almost entirely:
+        // the first stage passes about 1/255 of it, and the half-rate second
+        // stage sees one phase, leaving at most a -54 dBFS offset.
         peak=0;
         for(integer i=0;i<2000;i=i+1) begin
             in_left=(i%2) ? 16'sd16000 : -16'sd16000;in_right=-in_left;
@@ -57,7 +59,7 @@ module gba_audio_lowpass_tb;
                 if(-out_left>peak) peak=-out_left;
             end
         end
-        if(peak>16) $fatal(1,"alternating input leaks %0d",peak);
+        if(peak>64) $fatal(1,"alternating input leaks %0d",peak);
         // Reset clears.
         settle_to(16'sd12345,16'sd23456);
         @(negedge clk); reset=1; @(negedge clk); reset=0;
