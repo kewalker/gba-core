@@ -35,8 +35,8 @@ module gba_audio_dma_tb;
         end
         if(dut.apu.channels[SECOND].pop)begin
             // Stream is 0,1,...,127 from EWRAM, refilled entirely by real DMA.
-            #1;if(audio_left!==(SECOND ? 16'd0 : 16'((pops%128)*128)) ||
-                audio_right!==(SECOND ? 16'((pops%128)*128) : 16'd0))
+            #1;if(audio_left!==(SECOND ? 16'd0 : 16'((pops%128)*64)) ||
+                audio_right!==(SECOND ? 16'((pops%128)*64) : 16'd0))
                 $fatal(1,"DMA/timer PCM mismatch index=%0d got=%d/%d",pops,audio_left,audio_right);
             pops=pops+1;
         end

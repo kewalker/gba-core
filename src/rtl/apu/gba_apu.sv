@@ -228,9 +228,10 @@ module gba_apu #(parameter bit CYCLE_ENABLE=0) (
             default:rdata=psg_rdata;
         endcase
     end
-    // Full-volume PCM contributes +/-256 to the GBA's signed 10-bit mix.
-    logic signed [10:0] pcm_a,pcm_b;
-    logic signed [10:0] mix_l,mix_r;
+    // Full-volume PCM spans the whole signed 10-bit mix (+/-512), as on
+    // hardware; each PSG channel spans about a quarter of it.
+    logic signed [11:0] pcm_a,pcm_b;
+    logic signed [11:0] mix_l,mix_r;
     logic signed [9:0] psg_l,psg_r;
     logic signed [6:0] psg_sum_l,psg_sum_r,psg_sum_l_now,psg_sum_r_now;
     // The four-channel PSG sum is registered (one clock of audio latency):
@@ -243,10 +244,12 @@ module gba_apu #(parameter bit CYCLE_ENABLE=0) (
     (* multstyle="dsp" *) wire signed [11:0] psg_gain_r=
         psg_sum_r*$signed({1'b0,soundcnt_l[2:0]}+5'd1);
     integer channel;
-    function automatic signed [15:0] pcm16(input signed [10:0] value);
-        if(value>511) pcm16=16'sh7fc0;
-        else if(value< -512) pcm16=16'sh8000;
-        else pcm16={value[9:0],6'b0};
+    // Clip to the hardware's 10-bit range (bias 0x200), then scale with
+    // 12 dB of headroom: the 10-bit range maps to +/-8192, not full scale.
+    function automatic signed [15:0] pcm16(input signed [11:0] value);
+        if(value>511) pcm16=16'sh1ff0;
+        else if(value< -512) pcm16=16'she000;
+        else pcm16={{2{value[9]}},value[9:0],4'b0};
     endfunction
     always_comb begin
         psg_sum_l_now=0;psg_sum_r_now=0;
@@ -256,8 +259,8 @@ module gba_apu #(parameter bit CYCLE_ENABLE=0) (
         end
     end
     always_comb begin
-        pcm_a=$signed({{3{sample[0][7]}},sample[0]}) <<< 1;
-        pcm_b=$signed({{3{sample[1][7]}},sample[1]}) <<< 1;
+        pcm_a=$signed({{4{sample[0][7]}},sample[0]}) <<< 2;
+        pcm_b=$signed({{4{sample[1][7]}},sample[1]}) <<< 2;
         if(!soundcnt_h[2]) pcm_a=pcm_a >>> 1;
         if(!soundcnt_h[3]) pcm_b=pcm_b >>> 1;
         psg_l=psg_gain_l[9:0];psg_r=psg_gain_r[9:0];
@@ -266,11 +269,11 @@ module gba_apu #(parameter bit CYCLE_ENABLE=0) (
             1:begin psg_l=psg_l >>> 1;psg_r=psg_r >>> 1;end
             default:begin end
         endcase
-        // Six-channel worst case is -992..988, safely inside eleven bits.
-        mix_l=(soundcnt_h[9] ? pcm_a : 11'sd0)+
-            (soundcnt_h[13] ? pcm_b : 11'sd0)+psg_l;
-        mix_r=(soundcnt_h[8] ? pcm_a : 11'sd0)+
-            (soundcnt_h[12] ? pcm_b : 11'sd0)+psg_r;
+        // Six-channel worst case is -1504..1496, inside twelve bits.
+        mix_l=(soundcnt_h[9] ? pcm_a : 12'sd0)+
+            (soundcnt_h[13] ? pcm_b : 12'sd0)+psg_l;
+        mix_r=(soundcnt_h[8] ? pcm_a : 12'sd0)+
+            (soundcnt_h[12] ? pcm_b : 12'sd0)+psg_r;
         audio_left=master_enable ? pcm16(mix_l) : 16'd0;
         audio_right=master_enable ? pcm16(mix_r) : 16'd0;
     end
