@@ -1,3 +1,39 @@
+# 0.5.0 full-feature rebuild
+
+Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with
+fitter seed 41. Minimum setup slack was +0.439 ns and minimum hold slack was
++0.045 ns, using 18,097 ALMs. All 27 physical audits passed. The bitstream is
+the hardware-tested development candidate. See the
+[0.5.0 build receipt](build-validation-0.5.0-receipt.json).
+
+Source changes from 0.4.0: the execution clock raised from 39.936 MHz to
+61.44 MHz, with the CPU rebuilt around a physical register file, a decode
+stage and a registered write-back stage, and the bus, DMA, Memories and
+scheduler paths registered to meet the faster clock; fast-forward replay of
+one per-line palette word and the PR #2 single read per line; the sound mixer at hardware
+Direct Sound level with output headroom and a two-stage low-pass before the
+48 kHz output; a fix for DMA writes to I/O that landed while the DMA's timing
+budget was closed and were written again; sound register reads addressed at
+the read address; and the DMA programming latches held in LUT RAM.
+
+Simulation: a lockstep and a retirement-level differential CPU harness
+against the 0.4.0 CPU (24 of 24 instruction streams, 5,935,212
+instructions) and 45 CPU oracles passed; a 251-bench system sweep matched
+the previous candidate on every bench; the audio DMA benches, including the
+fast-CPU variants that expose the double write, passed with 0.4.0's counts;
+the raster and palette replay, low-pass and audio output benches passed; and
+the Memories machine roundtrip and serial CPU state roundtrip passed.
+
+On Pocket, the final image played music and sound effects in Final Fantasy
+Tactics Advance and a Pokémon game, ran fast-forward at Max, saved and loaded
+a Memory, and saved to a cartridge. The previous candidate, identical except
+for sound register reads, played music at normal speed in Final Fantasy
+Tactics Advance and other games; ran fast-forward at 2x and Max, including
+Final Fantasy I's menus and scrolling; wrote back cartridge saves in FireRed
+(128 KiB Flash), Golden Sun (64 KiB Flash), Dawn of Souls (SRAM) and The
+Minish Cap (EEPROM); kept an RTC game's clock; saved and loaded a Memory; kept
+the playtime total across sleep/wake; and switched the docked aspect settings.
+
 # 0.4.0 full-feature rebuild
 
 Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with

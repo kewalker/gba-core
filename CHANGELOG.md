@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.5.0 — 2026-12-13
+
+Faster fast-forward, cleaner fast-forward pictures and better sound.
+
+- **Faster fast-forward**: the core runs at 61.44 MHz instead of 39.9 MHz,
+  raising Max's ceiling from about 2.4x to about 3.7x normal speed. Normal
+  speed is unchanged, and how fast Max runs still depends on the game.
+- **Cleaner fast-forward pictures**: a colour gradient a game draws by
+  rewriting one palette entry every line (Final Fantasy I's menus) no longer
+  bands, and scrolling no longer leaves stray dots (thanks to Florent
+  Segouin, PR #2).
+- **Better sound**: sampled sound (most music and voices) now plays at the
+  GBA's level against the tone channels, fixing a mix where the tones were
+  too loud; the output has headroom instead of running at full scale, so it
+  is quieter and no longer clips; and a low-pass filter smooths the output
+  before the Pocket's 48 kHz audio, removing grit and harshness.
+- **Core list**: the core's description now says it plays GBA cartridges as
+  well as ROMs from the SD card.
+
+After updating, load the core fresh instead of resuming from sleep.
+
+Saves, settings and sidecars from 0.4.0 carry over unchanged.
+
 ## 0.4.0 — 2026-12-04
 
 Picture shape settings, fast-forward modes and a turbo button.

@@ -1,58 +1,53 @@
 # GBA by BitBird
 
-A Game Boy Advance compatible openFPGA core for Analogue Pocket. Version
-**0.4.0**, package identity **BitBird.GBA**, logo **EZ**.
+A Game Boy Advance core for Analogue Pocket. Play your GBA cartridges or ROMs
+from the SD card. Version **0.5.0**.
 
 ## Features
 
-- **Play Cartridge**: play GBA Game Paks directly, with saves
-  written back to the cartridge automatically and backed up to the SD card.
-  See [playing cartridges](docs/installation.md#playing-cartridges).
-- Game saving and RTC persistence.
-- Pocket Memories/save states and sleep/wake, supported in reported tests.
-- Fast-forward on X: hold, toggle or always on; 1.5x, 2x and workload-dependent Max.
-- Persistent fast-forward mode, speed and optional mute settings.
-- Turbo button: hold Y to repeat A or B, 15 presses a second.
-- Optional clock, session-time and total-playtime overlays with six positions;
-  playtime uses days/hours/minutes, hiding days below 24 hours.
-- Separate docked and handheld picture shapes: native 3:2, wider or taller
-  stretches, or a 16:9 zoom that fills a TV.
-- Pocket LCD/CRT display modes for the native 240x160, 3:2 picture.
-- Optional Soft Colors: a mild, persistent desaturation in the core menu.
+- **Play Cartridge**: insert a Game Pak and play it directly. Saves are
+  written back to the cartridge and backed up to the SD card.
+- Game saves, real-time clock, Pocket Memories (save states) and sleep/wake.
+- **Fast-forward** on X: hold, toggle or always on, at 1.5x, 2x or Max (up to
+  about 3.7x), with optional mute.
+- **Turbo** on Y: repeats A or B 15 times a second.
+- Clock, session-time and total-playtime overlays.
+- Docked and handheld picture shapes: native 3:2, wider or taller stretches,
+  or a 16:9 zoom that fills a TV.
+- Pocket display modes (LCD and CRT looks) and an optional Soft Colors mode.
+- Link cable: trade with a Game Boy Advance, as tested with Pokémon Emerald.
 
-Link-cable play has been tested by trading in Pokémon Emerald between an
-Analogue Pocket and a Game Boy Advance SP. See [known limitations](docs/known-issues.md)
-for support boundaries; compatibility is not an exhaustive all-games claim.
+See [known limitations](docs/known-issues.md) for what isn't supported yet.
 
 ## Installation
 
-Use the versioned install ZIP from [Releases](https://github.com/kewalker/gba-core/releases)
-when available. GitHub's generic source ZIP is for development. Supply your own
-16 KiB GBA BIOS and uncompressed games; neither is included.
-Follow [installation and controls](docs/installation.md).
+Download `BitBird.GBA_<version>.zip` from
+[Releases](https://github.com/kewalker/gba-core/releases), merge it into your
+Pocket's SD card, and add your own 16 KiB GBA BIOS and games. Neither is
+included. [Installation and controls](docs/installation.md) has the details.
 
-Hold X for fast-forward, or set it to Toggle or Always on in the core menu.
-Speed and optional mute have separate persistent settings. Turbo (Y) repeats A
-or B. Both buttons can be moved in the Pocket's Controls menu. Docked aspect
-and Handheld aspect set the picture shape for the TV and the Pocket's screen
-(with Display Mode off). Keep ordinary game saves and card backups.
+Fast-forward and Turbo can be moved to other buttons in the Pocket's Controls
+menu. Docked and Handheld aspect apply with the Pocket's Display Mode off.
+
+## Related projects
+
+- **[fsegouin/gba-core](https://github.com/fsegouin/gba-core)** by Florent
+  Segouin: a fork for Pokémon RNG manipulation. It adds frame control (freeze
+  the game and step it one frame at a time), a frame counter, and for Pokémon
+  Ruby, Sapphire, Emerald, FireRed and LeafGreen an RNG advance counter and a
+  jump straight to a target advance. It is based on BitBird 0.4.0 and built
+  from source. Florent also contributed 0.5.0's fix for dots while
+  fast-forwarding.
 
 ## Building
 
-Use Python 3.10+ and Quartus Prime Lite 18.1 with Cyclone V support.
-The [build guide](docs/build.md) covers isolated builds and timing checks.
-The 0.4.0 full-feature build passed fitted timing and all 27 physical audits.
-See [validation](docs/build-validation.md) for build and playtest scope.
+Use Python 3.10+ and Quartus Prime Lite 18.1 with Cyclone V support; see the
+[build guide](docs/build.md) and [validation](docs/build-validation.md).
+To make an install ZIP from a clean checkout:
 
 `python scripts/package-release.py --output build/package-01 --repository-url https://github.com/kewalker/gba-core`
 
-The packager requires a clean source commit and creates an install ZIP, matching
-source export, checksums and a receipt in a fresh directory. It never installs,
-uploads or publishes anything. Generated files remain under ignored build/.
-
 ## Credits and acknowledgements
-
-
 
 GBA by BitBird was developed with help from the following framework, tools,
 hardware documentation and reference projects:

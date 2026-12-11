@@ -1,16 +1,20 @@
-# Known limitations — 0.4.0
+# Known limitations — 0.5.0
 
 - Compatibility is supported by the reported hardware tests and development
   regressions, not an exhaustive all-games claim. CPU, video, audio and unusual
   save-device edge cases remain possible.
 - Fast-forward speed depends on workload. Max uses adaptive pacing and is not
-  a fixed multiplier or a promise to beat 2x in every game or scene. In
-  CPU-saturated scenes the fixed 1.5x and 2x speeds can show little gain,
+  a fixed multiplier; its ceiling is about 3.7x, and busy scenes run slower.
+  In CPU-saturated scenes the fixed 1.5x and 2x speeds can show little gain,
   because the game drops to every other frame; Max adapts instead.
-- During fast-forward, per-line register effects (perspective, split
-  screens, scrolling waves) stay aligned, but effects that rewrite palettes
-  or sprites every scanline, or switch the video mode partway down the
-  screen, can still band. Busy perspective scenes gain little speed.
+- During fast-forward the Pocket shows each screen line from whichever game
+  frame drew it last. Per-line register effects (perspective, split screens,
+  scrolling waves) and a one-entry palette gradient stay aligned, but sprites
+  and background graphics that change every frame can show thin seams or
+  scan lines, for example around a walking character or across a menu that
+  redraws itself each frame. Effects that rewrite several palette entries or
+  sprites every scanline, or switch the video mode partway down the screen,
+  can still band. Normal speed is not affected.
 - The aspect settings have no effect while a Pocket Display Mode is on. After
   undocking, the handheld aspect can take a moment to apply.
 - Save states and sleep/wake have positive user test reports. Cross-core and

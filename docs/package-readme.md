@@ -1,4 +1,4 @@
-# GBA by BitBird — 0.4.0
+# GBA by BitBird — 0.5.0
 
 Game Boy Advance compatible openFPGA core for Analogue Pocket. Plays GBA
 cartridges directly (Play Cartridge), with saves written back to the cart,
