@@ -38,12 +38,24 @@ module gba_dma (
     // SAD is a programming latch, separate from the advancing transfer
     // address. Sound drivers stop/re-enable DMA to restart their ring buffer
     // without rewriting SAD. Repeat triggers keep the current address.
-    logic [27:0] programmed_source[0:3], programmed_dest[0:3];
+    // SAD, DAD and the CNT_L reload are programming latches, read for one
+    // channel at a time: the CPU's register channel while idle (register
+    // writes and enables happen only then), the active channel while
+    // transferring (repeat reloads), and the state channel while frozen.
+    // They live in small LUT RAMs with one shared read address instead of
+    // 288 flops with per-bit load/ring logic and per-port read muxes. RAM
+    // has no reset, so an entry reads zero until it is first written.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [27:0] latch_source[0:3];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [27:0] latch_dest[0:3];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [15:0] latch_reload[0:3];
+    logic [3:0] source_written, dest_written, reload_written;
+    wire [1:0] latch_channel;
+    wire [27:0] programmed_source_q, programmed_dest_q;
+    wire [15:0] reload_count_q;
     logic [15:0] count[0:3], control[0:3];
     logic [1:0]  channel;
     logic [1:0]  state;
     logic [31:0] transfer_data;
-    logic [15:0] reload_count[0:3];
     // Pending includes the running block and suspended blocks. Repeated
     // blanking triggers coalesce while a block is already pending/running.
     logic [3:0] pending, trigger_requests;
@@ -75,10 +87,10 @@ module gba_dma (
         if(state_addr<32)case(state_addr[2:0])
             0:state_bit=source[state_channel][0];
             1:state_bit=dest[state_channel][0];
-            2:state_bit=programmed_source[state_channel][0];
-            3:state_bit=programmed_dest[state_channel][0];
+            2:state_bit=programmed_source_q[0];
+            3:state_bit=programmed_dest_q[0];
             4:state_bit=count[state_channel][0];
-            5:state_bit=reload_count[state_channel][0];
+            5:state_bit=reload_count_q[0];
             default:state_bit=0;
         endcase
         else state_bit=state_addr==32 ? pending[0] : channel[0];
@@ -92,10 +104,10 @@ module gba_dma (
             if(state_addr<32)case(state_addr[2:0])
                 0:state_rdata=source[state_channel];
                 1:state_rdata=dest[state_channel];
-                2:state_rdata={4'd0,programmed_source[state_channel]};
-                3:state_rdata={4'd0,programmed_dest[state_channel]};
+                2:state_rdata={4'd0,programmed_source_q};
+                3:state_rdata={4'd0,programmed_dest_q};
                 4:state_rdata={control[state_channel],count[state_channel]};
-                5:state_rdata={16'd0,reload_count[state_channel]};
+                5:state_rdata={16'd0,reload_count_q};
                 default:state_rdata=0;
             endcase
             else if(state_addr==32)state_rdata={22'd0,fifo_remaining[1],fifo_remaining[0],pending};
@@ -156,14 +168,75 @@ module gba_dma (
     wire [31:0] cfg_alignment = cfg_word_transfer ? 32'hfffffffc : 32'hfffffffe;
     wire [31:0] cfg_source_mask = cfg_channel==0 ? 32'h07fffffe : 32'h0ffffffe;
     wire [31:0] cfg_dest_mask = cfg_channel==3 ? 32'h0ffffffe : 32'h07fffffe;
-    wire [31:0] cfg_source_value = merge_cfg32({4'd0,programmed_source[cfg_channel]},cfg_wdata,cfg_size,cfg_offset[1:0]) & cfg_source_mask;
-    wire [31:0] cfg_dest_value = merge_cfg32({4'd0,programmed_dest[cfg_channel]},cfg_wdata,cfg_size,cfg_offset[1:0]) & cfg_dest_mask;
+    wire [31:0] cfg_source_value = merge_cfg32({4'd0,programmed_source_q},cfg_wdata,cfg_size,cfg_offset[1:0]) & cfg_source_mask;
+    wire [31:0] cfg_dest_value = merge_cfg32({4'd0,programmed_dest_q},cfg_wdata,cfg_size,cfg_offset[1:0]) & cfg_dest_mask;
     // DMA0..2 have 14-bit lengths; DMA3 has a 16-bit length. Zero is
     // the maximum length, represented by modular decrement rather than
     // another counter bit. Completion occurs only when the old value is 1.
     wire [15:0] count_mask = cfg_channel == 2'd3 ? 16'hffff : 16'h3fff;
-    wire [15:0] cfg_count_value = merge_cfg16(reload_count[cfg_channel],
+    wire [15:0] cfg_count_value = merge_cfg16(reload_count_q,
         cfg_wdata, cfg_size, cfg_addr[0]) & count_mask;
+
+    // Programming latch port. The three users never overlap: register writes
+    // and enables are taken only while idle, repeat reloads only while
+    // transferring, and the state ring only while frozen and quiescent.
+`ifdef GBK_SAVESTATE
+    wire latch_state_window = state_frozen && state_quiescent;
+    assign latch_channel = latch_state_window ? state_channel : state==ST_IDLE ? cfg_channel : channel;
+`else
+    wire latch_state_window = 1'b0;
+    assign latch_channel = state==ST_IDLE ? cfg_channel : channel;
+`endif
+    assign programmed_source_q = source_written[latch_channel] ? latch_source[latch_channel] : 28'd0;
+    assign programmed_dest_q = dest_written[latch_channel] ? latch_dest[latch_channel] : 28'd0;
+    assign reload_count_q = reload_written[latch_channel] ? latch_reload[latch_channel] : 16'd0;
+    // Register writes (only while idle, as before).
+    wire cfg_latch_write = !reset && !latch_state_window && cfg_req && cfg_write && hit && state == ST_IDLE;
+    logic source_we, dest_we, reload_we;
+    logic [27:0] source_wdata, dest_wdata;
+    logic [15:0] reload_wdata;
+    always_comb begin
+        source_we = cfg_latch_write && cfg_offset < 4;
+        dest_we = cfg_latch_write && cfg_offset >= 4 && cfg_offset < 8;
+        reload_we = cfg_latch_write && cfg_offset >= 8 && !cfg_offset[1];
+        source_wdata = cfg_source_value[27:0];
+        dest_wdata = cfg_dest_value[27:0];
+        reload_wdata = cfg_count_value;
+`ifdef GBK_SAVESTATE
+        if (!reset && latch_state_window && state_valid && state_addr < 32) begin
+`ifdef GBK_STATE_SERIAL
+            // Rotate the addressed word one bit through the ring.
+            source_we = state_shift && state_addr[2:0] == 2;
+            dest_we = state_shift && state_addr[2:0] == 3;
+            reload_we = state_shift && state_addr[2:0] == 5;
+            source_wdata = {state_in, programmed_source_q[27:1]};
+            dest_wdata = {state_in, programmed_dest_q[27:1]};
+            reload_wdata = {state_in, reload_count_q[15:1]};
+`else
+            source_we = state_write && state_addr[2:0] == 2;
+            dest_we = state_write && state_addr[2:0] == 3;
+            reload_we = state_write && state_addr[2:0] == 5;
+            source_wdata = state_wdata[27:0];
+            dest_wdata = state_wdata[27:0];
+            reload_wdata = state_wdata[15:0];
+`endif
+        end
+`endif
+    end
+    always_ff @(posedge clk) begin
+        if (source_we) latch_source[latch_channel] <= source_wdata;
+        if (dest_we) latch_dest[latch_channel] <= dest_wdata;
+        if (reload_we) latch_reload[latch_channel] <= reload_wdata;
+    end
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            source_written <= 0; dest_written <= 0; reload_written <= 0;
+        end else begin
+            if (source_we) source_written[latch_channel] <= 1'b1;
+            if (dest_we) dest_written[latch_channel] <= 1'b1;
+            if (reload_we) reload_written[latch_channel] <= 1'b1;
+        end
+    end
 
     assign active = state != ST_IDLE;
     assign cfg_ready = !cfg_req || !hit || state==ST_IDLE;
@@ -224,7 +297,7 @@ module gba_dma (
         cfg_control_value[13:12]==0;
     wire [1:0] cfg_start_channel = triggered_channel>=0 && triggered_channel<cfg_channel ? triggered_channel[1:0] : cfg_channel;
     wire [31:0] cfg_start_addr = cfg_start_channel==cfg_channel ?
-        ({4'd0,programmed_source[cfg_channel]} & cfg_alignment) : source[cfg_start_channel];
+        ({4'd0,programmed_source_q} & cfg_alignment) : source[cfg_start_channel];
     wire cfg_access = cfg_req && cfg_write && hit;
     logic [31:0] addr_next;
     always_comb begin
@@ -268,12 +341,9 @@ module gba_dma (
             fifo_remaining[0]<=0;fifo_remaining[1]<=0;
             for (i = 0; i < 4; i = i + 1) begin
                 source[i] <= 0;
-                programmed_source[i] <= 0;
-                programmed_dest[i] <= 0;
                 dest[i] <= 0;
                 count[i] <= 0;
                 control[i] <= 0;
-                reload_count[i] <= 0;
             end
 `ifdef GBK_SAVESTATE
         end else if(state_frozen && state_quiescent)begin
@@ -282,10 +352,9 @@ module gba_dma (
                 if(state_addr<32)case(state_addr[2:0])
                     0:source[state_channel]<={state_in,source[state_channel][31:1]};
                     1:dest[state_channel]<={state_in,dest[state_channel][31:1]};
-                    2:programmed_source[state_channel]<={state_in,programmed_source[state_channel][27:1]};
-                    3:programmed_dest[state_channel]<={state_in,programmed_dest[state_channel][27:1]};
+                    // Words 2, 3 and 5 (programming latches) rotate in the
+                    // latch RAMs; see the latch port above.
                     4:{control[state_channel],count[state_channel]}<={state_in,control[state_channel],count[state_channel][15:1]};
-                    5:reload_count[state_channel]<={state_in,reload_count[state_channel][15:1]};
                     default:begin end
                 endcase
                 else if(state_addr==32)
@@ -297,10 +366,8 @@ module gba_dma (
                 if(state_addr<32)case(state_addr[2:0])
                     0:source[state_channel]<=state_wdata;
                     1:dest[state_channel]<=state_wdata;
-                    2:programmed_source[state_channel]<=state_wdata[27:0];
-                    3:programmed_dest[state_channel]<=state_wdata[27:0];
+                    // Words 2, 3 and 5 are written through the latch port.
                     4:begin control[state_channel]<=state_wdata[31:16];count[state_channel]<=state_wdata[15:0];end
-                    5:reload_count[state_channel]<=state_wdata[15:0];
                     default:begin end
                 endcase
                 else if(state_addr==32)begin
@@ -317,19 +384,16 @@ module gba_dma (
             if (cfg_req && cfg_write && hit && state == ST_IDLE) begin
                 // Programming latches are separate from live addresses and
                 // count. Capture all three only on the Enable 0->1 edge.
-                if (cfg_offset < 4) begin
-                    programmed_source[cfg_channel] <= cfg_source_value[27:0];
-                end else if (cfg_offset < 8) begin
-                    programmed_dest[cfg_channel] <= cfg_dest_value[27:0];
-                end else begin
-                    if(!cfg_offset[1]) reload_count[cfg_channel] <= cfg_count_value;
+                // SAD, DAD and the CNT_L reload are written through the
+                // latch port above.
+                if (cfg_offset >= 8) begin
                     if(cfg_control_write) begin
                         control[cfg_channel] <= cfg_control_value;
                         if(!cfg_control_value[15]) pending[cfg_channel]<=0;
                         if(cfg_enable_rise) begin
-                            source[cfg_channel] <= {4'd0,programmed_source[cfg_channel]} & cfg_alignment;
-                            dest[cfg_channel] <= {4'd0,programmed_dest[cfg_channel]} & cfg_alignment;
-                            count[cfg_channel] <= cfg_offset[1] ? reload_count[cfg_channel] : cfg_count_value;
+                            source[cfg_channel] <= {4'd0,programmed_source_q} & cfg_alignment;
+                            dest[cfg_channel] <= {4'd0,programmed_dest_q} & cfg_alignment;
+                            count[cfg_channel] <= cfg_offset[1] ? reload_count_q : cfg_count_value;
                             if(cfg_control_value[13:12]==0) begin
                                 channel <= triggered_channel>=0 && triggered_channel<cfg_channel ? triggered_channel[1:0] : cfg_channel;
                                 pending[cfg_channel]<=1;
@@ -387,9 +451,9 @@ module gba_dma (
                     completion_irq[channel] <= control[channel][14];
                     count[channel] <= 0;
                     if (control[channel][9] && control[channel][13:12] != 0) begin
-                        count[channel] <= reload_count[channel];
+                        count[channel] <= reload_count_q;
                         if (control[channel][6:5] == 2'b11)
-                            dest[channel] <= {4'd0,programmed_dest[channel]} &
+                            dest[channel] <= {4'd0,programmed_dest_q} &
                                 (control[channel][10] ? 32'hfffffffc : 32'hfffffffe);
                     end else control[channel][15] <= 1'b0;
                     pending[channel]<=0;
