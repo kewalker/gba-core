@@ -5,7 +5,12 @@
 // While the replayed values are drawn they change only in horizontal blank.
 // With the real clocks, a guest that rewrites every line each frame never
 // writes an entry within 2 ns of a read of that entry, and still records
-// every line exactly once per guest frame with that line's values.
+// every line exactly once per guest frame with that line's values. These
+// checks record at the line start (RECORD_DOT=0); the write window does not
+// depend on where in the line the record falls.
+// A register written just after each line starts (a VCount IRQ split) shows
+// on that line when recording mid-line (RECORD_DOT=120), and on the next
+// line when recording at the line start (negative control).
 module gba_ff_raster_replay_tb;
     reg cpu_clk=0,video_clk=0,reset=1,clocks=1;
     initial while(clocks) #3 cpu_clk=~cpu_clk;   // asynchronous to the raster clock
@@ -42,12 +47,24 @@ module gba_ff_raster_replay_tb;
             end
         end else guest_line_clocks<=guest_line_clocks+1;
     end
+    // The guest's dot in its line, and a register written LATE_DOT dots into
+    // each visible line with that line's number, as an IRQ handler would.
+    localparam integer LATE_DOT=20;
+    wire [8:0] guest_dot=9'(guest_line_clocks*308/GUEST_LINE);
+    reg [15:0] late_value=0;
+    always @(posedge cpu_clk) if(!reset && guest_line<160 && guest_dot==LATE_DOT)
+        late_value<={frame,guest_line};
 
     wire [27:0] o2x,o2y,o3x,o3y; wire [15:0] o2pa,o2pc,o3pa,o3pc;
-    gba_ff_raster_replay #(.WIDTH(176)) dut(.cpu_clk,.cpu_reset(reset),.guest_line,.accelerated,
+    gba_ff_raster_replay #(.WIDTH(176),.RECORD_DOT(0)) dut(.cpu_clk,.cpu_reset(reset),.guest_position({guest_line,9'd0}),.accelerated,
         .live({bg2x,bg2y,bg3x,bg3y,bg2pa,bg2pc,bg3pa,bg3pc}),
         .video_clk,.video_reset(reset),.host_position({y,x}),
         .drawn({o2x,o2y,o3x,o3y,o2pa,o2pc,o3pa,o3pc}));
+    wire [15:0] late_mid,late_start;
+    gba_ff_raster_replay #(.WIDTH(16)) late_mid_dut(.cpu_clk,.cpu_reset(reset),.guest_position({guest_line,guest_dot}),
+        .accelerated,.live(late_value),.video_clk,.video_reset(reset),.host_position({y,x}),.drawn(late_mid));
+    gba_ff_raster_replay #(.WIDTH(16),.RECORD_DOT(0)) late_start_dut(.cpu_clk,.cpu_reset(reset),.guest_position({guest_line,guest_dot}),
+        .accelerated,.live(late_value),.video_clk,.video_reset(reset),.host_position({y,x}),.drawn(late_start));
 
     // Check visible pixels: every output field belongs to line y, one frame.
     integer errors=0,checked=0,live_errors=0,live_wrong=0,midline=0;
@@ -62,6 +79,14 @@ module gba_ff_raster_replay_tb;
             if(errors<5) $display("mismatch at line %0d dot %0d: bg2x %h pa %h",y,x,o2x,o2pa);
             errors=errors+1;
         end
+    end
+    integer late_mid_wrong=0,late_start_wrong=0;
+    always @(posedge video_clk) if(checking && x<240 && y<160) begin
+        if(late_mid[7:0]!==y) begin
+            if(late_mid_wrong<5) $display("mid-line record: line %0d dot %0d shows line %0d",y,x,late_mid[7:0]);
+            late_mid_wrong=late_mid_wrong+1;
+        end
+        if(late_start[7:0]!==y) late_start_wrong=late_start_wrong+1;
     end
     // At 1x the outputs are the live registers, whatever the raster says.
     always @(posedge video_clk) if(!accelerated && !reset && dut.use_replay==0) begin
@@ -123,7 +148,7 @@ module gba_ff_raster_replay_tb;
         wire [31:0] live={frame,line,8'ha5};
         wire [31:0] drawn;
         wire advance;
-        gba_ff_raster_replay #(.WIDTH(32)) dut(.cpu_clk(real_cpu_clk),.cpu_reset(real_reset),.guest_line(line),
+        gba_ff_raster_replay #(.WIDTH(32),.RECORD_DOT(0)) dut(.cpu_clk(real_cpu_clk),.cpu_reset(real_reset),.guest_position({line,9'd0}),
             .accelerated(real_accelerated),.live,
             .video_clk(real_video_clk),.video_reset(real_reset),.host_position({ry,rx}),.drawn);
         if(g<3) begin : free
@@ -227,6 +252,8 @@ module gba_ff_raster_replay_tb;
         // Negative control: the live registers alone would have shown wrong rows.
         if(live_wrong==0) begin $display("FAIL: negative control saw no live errors"); $finish; end
         if(midline) begin $display("FAIL: replayed values changed during %0d visible pixels",midline); $finish; end
+        if(late_mid_wrong) begin $display("FAIL: mid-line record showed another line on %0d pixels",late_mid_wrong); $finish; end
+        if(late_start_wrong==0) begin $display("FAIL: negative control: line-start record showed no stale lines"); $finish; end
 
         // Real clocks. Fast-forward drops partway down one frame and comes
         // back partway down the next.
@@ -247,8 +274,8 @@ module gba_ff_raster_replay_tb;
         real_expect(near[3]!=0 && postponed[3]!=0,
             $sformatf("the locked guest started %0d lines at a read and postponed %0d",near[3],postponed[3]));
         if(!real_failed)
-            $display("PASS: ff raster replay, %0d visible pixels checked; live registers wrong on %0d; real clocks %0d frames, guest frames %0d/%0d/%0d/%0d, line starts at a read %0d, postponed %0d/%0d/%0d/%0d",
-                checked,live_wrong,REAL_FRAMES,guest_frames[0],guest_frames[1],guest_frames[2],guest_frames[3],
+            $display("PASS: ff raster replay, %0d visible pixels checked; live registers wrong on %0d; line-start record stale on %0d; real clocks %0d frames, guest frames %0d/%0d/%0d/%0d, line starts at a read %0d, postponed %0d/%0d/%0d/%0d",
+                checked,live_wrong,late_start_wrong,REAL_FRAMES,guest_frames[0],guest_frames[1],guest_frames[2],guest_frames[3],
                 near[3],postponed[0],postponed[1],postponed[2],postponed[3]);
         $finish;
     end

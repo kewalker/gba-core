@@ -818,7 +818,7 @@ module gba_system_top #(
 `ifdef GBK_FAST_FORWARD
     generate if(FAST_CPU && NATIVE_TIMING) begin : ff_raster_replay
         gba_ff_raster_replay #(.WIDTH(DRAW_WIDTH)) replay(.cpu_clk(execution_clk),.cpu_reset(reset_exec),
-            .guest_line(guest_display_position[16:9]),
+            .guest_position(guest_display_position),
             .accelerated(fast_forward===1'b1 || fast_forward_realign===1'b1),
             .live(draw_live),.video_clk(clk),.video_reset(reset_video),
             .host_position(host_display_position),.drawn(draw_state),.replaying(ff_palette_replaying));

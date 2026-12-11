@@ -1310,7 +1310,8 @@ module gba_memory_map #(
     // live word shows other lines' colours in bands. Track one palette word
     // written in a visible line's HBlank, with a shadow of its bytes; the
     // replay records it with each guest line, and scanout draws that word
-    // with the value its own guest line began with. The word is released
+    // with the value recorded mid-way through its own guest line (before that
+    // line's HBlank, so the value the previous HBlank wrote). It is released
     // after a frame without such writes to it. Known bytes mirror the
     // palette RAM exactly (same writes, same byte enables).
     logic ffp_valid,ffp_seen;

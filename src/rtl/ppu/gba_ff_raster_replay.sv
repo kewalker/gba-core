@@ -8,8 +8,18 @@
 // frame in its own VBlank, where the references stop stepping, so many
 // scanout lines repeat one row (perspective maps such as FF IV's world map).
 //
-// Record each guest line's display state at the start of that line, and
-// while accelerated give scanout line y the state recorded for guest line y.
+// Record each guest line's display state at guest dot RECORD_DOT of that
+// line, and while accelerated give scanout line y the state recorded for
+// guest line y. At 1x a register write lands mid-line and shows from that
+// pixel on, so a game that changes a register just after a line starts (a
+// VCount IRQ split, or an HBlank IRQ handler that runs past HBlank) shows the
+// new value on most of that line. Recording at the line start would draw the
+// whole line with the old value: a stray line at the split, on the same rows
+// every frame (Final Fantasy Tactics Advance menus). Recording mid-line, before
+// HBlank (dot 252) where HBlank DMA and IRQs write the next line's values,
+// gives the line the value that covers most of it at 1x. The affine references
+// step in HBlank, so they are the same anywhere in the visible line.
+// RECORD_DOT=0 records at the line start.
 // Palette, VRAM and OAM are memory and are not replayed. At 1x
 // the live registers pass straight through, unchanged.
 //
@@ -27,11 +37,13 @@
 // dot lasts at least two raster clocks (native timing), so the guest sees the
 // window open before the read. A record due while the guest sees sampling
 // waits for the window to close and then records the registers as they
-// stand. That is under a microsecond into a guest line, which takes at least
-// 1232 execution clocks (20.1 us), so the record still lands on its own line.
-module gba_ff_raster_replay #(parameter integer WIDTH=176, parameter integer REPLAY_DOT=254) (
+// stand. That is under a microsecond (a few guest dots), and a guest line
+// takes at least 1232 execution clocks (20.1 us), so the record still lands
+// well before HBlank on its own line.
+module gba_ff_raster_replay #(parameter integer WIDTH=176, parameter integer REPLAY_DOT=254,
+    parameter integer RECORD_DOT=120) (
     input wire cpu_clk,cpu_reset,
-    input wire [7:0] guest_line,
+    input wire [16:0] guest_position, // {line, dot}, cpu_clk
     input wire accelerated, // cpu_clk: fast-forward or its release realignment
     input wire [WIDTH-1:0] live, // cpu_clk registers
     input wire video_clk,video_reset,
@@ -40,24 +52,30 @@ module gba_ff_raster_replay #(parameter integer WIDTH=176, parameter integer REP
     output wire replaying // video_clk: drawn comes from the record
 );
 
-    // One entry per visible guest line, written as the line begins, or when
-    // the sampling window closes if it is open then: the frame reload and the
-    // previous line's step have landed by then.
+    // One entry per visible guest line, written once the guest reaches
+    // RECORD_DOT on that line, or when the sampling window closes if it is
+    // open then: the frame reload and the previous line's step have landed.
     (* ramstyle = "M10K, no_rw_check" *) reg [WIDTH-1:0] lines[0:255];
+    wire [7:0] guest_line=guest_position[16:9];
+    wire [8:0] guest_dot=guest_position[8:0];
     reg [7:0] guest_line_previous=0;
     wire line_start=guest_line!=guest_line_previous;
     // The raster side's sampling window, seen three stages late. A record
-    // due inside it is held in write_pending until it closes.
+    // due inside it waits, unrecorded, until it closes.
     reg sampling=0;
     (* preserve, dont_merge, altera_attribute="-name AUTO_SHIFT_REGISTER_RECOGNITION OFF; -name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
     reg [2:0] sampling_sync=0;
-    reg write_pending=0;
-    wire write_due=!cpu_reset && (line_start || write_pending) && guest_line<8'd160;
+    // This guest line's entry is written. The guest leaves reset on line 0
+    // without a line start, so that line is not recorded in its first frame.
+    reg recorded=1;
+    wire write_due=!cpu_reset && (line_start || !recorded) && guest_dot>=9'(RECORD_DOT) && guest_line<8'd160;
     wire write_enable=write_due && !sampling_sync[2];
     always @(posedge cpu_clk) begin
         guest_line_previous<=cpu_reset ? 8'd0 : guest_line;
         sampling_sync<={sampling_sync[1:0],sampling};
-        write_pending<=write_due && sampling_sync[2];
+        if(cpu_reset) recorded<=1;
+        else if(line_start) recorded<=write_enable;
+        else if(write_enable) recorded<=1;
         if(write_enable)
             lines[guest_line]<=live;
     end
