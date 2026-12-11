@@ -992,7 +992,14 @@ module gba_memory_map #(
     wire cpu_io_write_request=!dma_active && req && write && hit_io;
     // Step 2b: DMA writes to I/O use the same register. They still reach only
     // the shared display/sound/serial write path, as before.
-    wire dma_io_write_request=dma_active && dma_req && dma_write && dma_addr[31:24]==8'h04;
+    // The DMA sees ready only on clocks its timing budget allows (dma_req).
+    // A registered DMA write lands on the clock after capture; if the budget
+    // is closed then, the write has happened but the DMA has not seen it, and
+    // reissuing it would write the FIFO or display register twice (sound DMA
+    // overfilled its FIFO and dropped words). Remember the landed write and
+    // acknowledge it on the next allowed clock instead.
+    reg dma_io_write_landed;
+    wire dma_io_write_request=dma_active && dma_req && dma_write && dma_addr[31:24]==8'h04 && !dma_io_write_landed;
     reg io_write_pending,io_write_from_dma;
     reg [31:0] io_write_addr,io_write_data;
     reg [1:0] io_write_size;
@@ -1014,6 +1021,10 @@ module gba_memory_map #(
         end else if(!io_write_pending && dma_io_write_request) begin
             io_write_pending<=1;io_write_from_dma<=1;io_write_addr<=dma_addr;io_write_data<=dma_wdata;io_write_size<=dma_size;
         end
+    end
+    always_ff @(posedge clk) begin
+        if(reset || dma_req) dma_io_write_landed<=0;
+        else if(io_write_now && io_write_from_dma) dma_io_write_landed<=1;
     end
     wire io_write_timer=cpu_io_write_now && io_write_addr[15:0]>=16'h0100 && io_write_addr[15:0]<=16'h010F;
     wire io_write_interrupt=cpu_io_write_now && ((io_write_addr[15:2]==(16'h0200 >> 2)) ||
@@ -1535,9 +1546,10 @@ module gba_memory_map #(
         // small. The DMA controller separately gates ready with dma_req.
         if (dma_write && dma_addr[31:24] == 8'h00)
             dma_ready_signal = 1'b1;
-        // I/O writes complete when the registered write is performed.
+        // I/O writes complete when the registered write is performed, or on
+        // the first allowed clock after it landed while the budget was closed.
         if (dma_write && dma_addr[31:24] == 8'h04)
-            dma_ready_signal = io_write_now && io_write_from_dma;
+            dma_ready_signal = (io_write_now && io_write_from_dma) || dma_io_write_landed;
         // DMA cannot read BIOS or the unmapped region before EWRAM.
         // These reads still finish. Wario programs a null source while
         // installing a disabled HBlank callback during room setup.
