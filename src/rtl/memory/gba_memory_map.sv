@@ -1092,7 +1092,10 @@ module gba_memory_map #(
 `endif
         .state_addr(state_reg_addr[5:0]),.state_wdata(state_reg_wdata),.state_valid(state_apu_valid),.state_rdata(state_apu_rdata),
 `endif
-        .bus_write(display_io_write),.addr(display_io_addr),.wdata(display_io_data),
+        // Writes use the registered write's address; CPU reads select their
+        // data at pending_addr, as the serial port and the timer, interrupt
+        // and DMA registers do (a wave RAM read waits in read state 15).
+        .bus_write(display_io_write),.addr(display_io_write ? display_io_addr : pending_addr),.wdata(display_io_data),
         .size(display_io_size),.rdata(apu_rdata),.fifo_request(audio_fifo_request),
         .audio_left(guest_audio_left),.audio_right(guest_audio_right));
     function automatic [15:0] merge_io16(input [15:0] old_value,new_value,input [1:0] lanes);
@@ -1850,6 +1853,10 @@ module gba_memory_map #(
             response_rdata<=gpio_rdata;read_state<=3;
         end else if (read_state == 4'd13) begin
             if(eeprom_ready) read_state<=0;
+        end else if (read_state == 4'd15) begin
+            // Wave RAM is a synchronous RAM addressed from pending_addr:
+            // give it this clock, then capture in state 1.
+            read_state <= 3'd1;
         end else if (read_state == 3'd1) begin
             if (pending_addr[31:24] == 8'h00)       response_rdata <= bios_rdata;
             else if (pending_addr[31:24] == 8'h02)  response_rdata <= ewram[pending_addr[17:2]];
@@ -1989,6 +1996,7 @@ module gba_memory_map #(
             else if (BLOCK_OAM && hit_oam) read_state <= 3'd5;
             else if (hit_pal) read_state <= 4'd7;
 `endif
+            else if (hit_io && addr[15:4] == 12'h009) read_state <= 4'd15;
             else read_state <= 3'd1;
         end
 
