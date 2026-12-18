@@ -45,7 +45,7 @@ module gba_gamepak_native_backup #(
 
     gba_gamepak_save_backup #(.VARIABLE_PROFILE(1),.USE_TIMEOUT_TICK(1),
         .STREAMING(1),.CHUNK_BYTES(CHUNK_BYTES)) archive(
-        .clk,.enable(enable && (!pending || same_profile)),.request(pending),.fallback(1'b0),.timeout_tick,.half_capacity(1'b0),
+        .clk,.enable(enable && (!pending || same_profile)),.request(pending),.fallback(1'b0),.defer(1'b0),.index_only(1'b0),.timeout_tick,.half_capacity(1'b0),
         .game_code(admitted_code),.stream_capacity(admitted_kind==2 ? 18'd32768 : 18'd65536),
         .fill_chunk,.chunk_offset,.chunk_filled(phase==COMPLETE),.chunk_error(phase==IO_ERROR),
         .ready(backup_ready),.error(backup_error),.active(archive_active),

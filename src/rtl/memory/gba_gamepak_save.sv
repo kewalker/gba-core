@@ -21,6 +21,16 @@
 // ID check, program every byte of a changed block (no 0xFF skip; there is no
 // erase), and stop for the session after an I/O or verify error. A refused
 // commit goes straight to the fallback file without touching the cartridge.
+//
+// PRESERVE (with REUSE_BACKUP): once the import is good and preserve_allowed
+// holds, the pre-write backup is taken in the background, without the guest
+// write lock, and its CODE-bk.idx advance is deferred (backup_defer). The
+// first game write afterwards makes that advance (backup_index_only) while
+// the game is still saving, so the commit that follows needs no APF command:
+// the Pocket does not answer one while it waits to reset. A commit that
+// still finds the advance owed makes it first.
+// Dropping preserve_allowed abandons it; it is retried when allowed again,
+// and a commit without a verified backup takes one as before.
 module gba_gamepak_save #(
     parameter integer ADDRESS_BITS=16,
     parameter integer SECTOR_BITS=12,
@@ -29,7 +39,8 @@ module gba_gamepak_save #(
     parameter bit LARGE_SAVE=0,
     parameter integer BACKUP_CHUNK_BYTES=256,
     parameter bit FALLBACK_SAVE=0,
-    parameter bit EEPROM_MEDIA=0
+    parameter bit EEPROM_MEDIA=0,
+    parameter bit PRESERVE=0
 )(
     input wire clk,enable,import_start,commit_start,locked,
     input wire linear_save,
@@ -37,6 +48,9 @@ module gba_gamepak_save #(
     // EEPROM_MEDIA only; tie off otherwise.
     input wire eeprom,eeprom_narrow,write_permitted,
     output wire writeback_allowed,
+    // PRESERVE only; tie preserve_allowed and guest_write low otherwise.
+    input wire preserve_allowed,guest_write,
+    output wire backup_defer,backup_index_only,
     input wire backup_ready,backup_error,
     input wire backup_fill,
     input wire [ADDRESS_BITS-1:0] backup_offset,
@@ -77,6 +91,11 @@ module gba_gamepak_save #(
     reg [31:0] word_data;
     reg changed;
     reg backup_verified=0;
+    // preserving: background backup running; index_owed: its deferred index
+    // advance is still to be made; indexing: a commit is making it now.
+    reg preserving=0,preserve_done=0,index_owed=0,indexing=0;
+    // index_alone: the advance runs on its own, asked for by a game write.
+    reg index_alone=0,index_wanted=0;
     reg [2:0] fallback_code=0;
     // EEPROM import trust: a matching confirmation read with some 0 data bit.
     reg trusted=0,write_failed=0,data_zero=0;
@@ -113,8 +132,13 @@ module gba_gamepak_save #(
     assign backup_fallback=in_fallback;
     assign backup_filled=phase==BACKUP_CHUNK;
     assign backup_chunk_error=phase==BACKUP_IO_ERROR;
-    assign write_lock=busy && pass!=IMPORT && pass!=CONFIRM;
-    assign reset_block=busy && (pass==CHECK_ID || pass==SCAN || pass==REWRITE || pass==VERIFY || in_fallback);
+    assign backup_defer=PRESERVE && preserving;
+    assign backup_index_only=PRESERVE && indexing;
+    // The background backup reads only the cartridge, so the guest keeps
+    // writing; a reset waits only until it is abandoned.
+    assign write_lock=busy && pass!=IMPORT && pass!=CONFIRM && !backup_defer && !index_alone;
+    assign reset_block=busy && (pass==CHECK_ID || pass==SCAN || pass==REWRITE || pass==VERIFY || in_fallback ||
+        backup_defer);
     assign flash_request=enable && phase==REQUEST;
     assign flash_address=cursor;
     assign flash_wdata=desired;
@@ -157,6 +181,18 @@ module gba_gamepak_save #(
             else start_sector(SCAN,cursor+1'b1);
         end
     endtask
+    task preserve_end(input bit verified);
+        begin
+            busy<=0;phase<=IDLE;preserving<=0;preserve_done<=1;
+            if(verified)begin backup_verified<=1;index_owed<=1;end
+        end
+    endtask
+    task after_backup;
+        begin
+            if(linear || eeprom_mode)start_sector(SCAN,0);
+            else begin pass<=CHECK_ID;access_flash(IDENTIFY);end
+        end
+    endtask
     task advance_byte;
         begin
             cursor<=cursor+1'b1;
@@ -168,11 +204,19 @@ module gba_gamepak_save #(
     endtask
 
     always @(posedge clk)begin
+        if(PRESERVE && guest_write && enable)index_wanted<=1;
         if(!enable)begin
             phase<=IDLE;busy<=0;import_done<=0;import_ok<=0;result<=0;backup_verified<=0;
             trusted<=0;write_failed<=0;data_zero<=0;
+            preserving<=0;preserve_done<=0;index_owed<=0;indexing<=0;index_alone<=0;index_wanted<=0;
         end
         else if(busy && pass!=SNAPSHOT && raw_error)fail(IO_ERROR);
+        else if(PRESERVE && (preserving || index_alone) && !preserve_allowed &&
+                (phase==BACKUP || phase==BACKUP_CHUNK || phase==BACKUP_IO_ERROR))begin
+            // Abandoned between cartridge reads; the writer stops on its own.
+            // An abandoned advance stays owed for the commit.
+            busy<=0;phase<=IDLE;preserving<=0;indexing<=0;index_alone<=0;
+        end
         else case(phase)
             IDLE:if(import_start || (commit_start && import_ok &&
                     (!eeprom_mode || (trusted && !write_failed && write_permitted))))begin
@@ -186,12 +230,18 @@ module gba_gamepak_save #(
             end else if(FALLBACK_SAVE && eeprom_mode && commit_start && import_done)begin
                 // The cart may not be written: keep the session on SD.
                 result<=0;busy<=1;fallback_code<=UNSUPPORTED;pass<=FALLBACK;phase<=LOCK;
+            end else if(PRESERVE && index_owed && (index_wanted || guest_write) && preserve_allowed)begin
+                busy<=1;pass<=SNAPSHOT;indexing<=1;index_alone<=1;phase<=BACKUP;
+            end else if(PRESERVE && REUSE_BACKUP && import_ok && preserve_allowed && !preserve_done &&
+                    !backup_verified && (!eeprom_mode || trusted))begin
+                busy<=1;pass<=SNAPSHOT;preserving<=1;phase<=BACKUP;
             end
             LOCK:if(locked)begin
                 if(in_fallback)phase<=BACKUP;
                 else if(REUSE_BACKUP && backup_verified)begin
-                    if(linear || eeprom_mode)start_sector(SCAN,0);
-                    else begin pass<=CHECK_ID;access_flash(IDENTIFY);end
+                    // First write after a background backup: advance the index.
+                    if(PRESERVE && index_owed)begin indexing<=1;phase<=BACKUP;end
+                    else after_backup();
                 end else phase<=BACKUP;
             end
             REQUEST:if(flash_ready)phase<=FLASH_WAIT;
@@ -257,13 +307,24 @@ module gba_gamepak_save #(
             PROGRAM_BYTE:if(desired==8'hff && !eeprom_mode)begin
                 if(sector_last)start_sector(VERIFY,sector_base);else advance_byte();
             end else access_flash(PROGRAM);
-            BACKUP:if(backup_error)finish(in_fallback ? fallback_code : BACKUP_ERROR);
+            BACKUP:if(PRESERVE && indexing)begin
+                    // A failed index update still leaves the slot verified.
+                    if(backup_ready || backup_error)begin
+                        indexing<=0;index_owed<=0;index_wanted<=0;
+                        if(index_alone)begin index_alone<=0;busy<=0;phase<=IDLE;end
+                        else after_backup();
+                    end
+                end
+                else if(backup_error)begin
+                    if(PRESERVE && preserving)preserve_end(0);
+                    else finish(in_fallback ? fallback_code : BACKUP_ERROR);
+                end
                 else if(backup_ready)begin
                     if(in_fallback)finish(fallback_code);
+                    else if(PRESERVE && preserving)preserve_end(1);
                     else begin
                         backup_verified<=1;
-                        if(linear || eeprom_mode)start_sector(SCAN,0);
-                        else begin pass<=CHECK_ID;access_flash(IDENTIFY);end
+                        after_backup();
                     end
                 end
                 else if(backup_fill)begin
@@ -274,7 +335,9 @@ module gba_gamepak_save #(
             FALLBACK_STORE:if(&cursor[CHUNK_BITS-1:2])phase<=BACKUP_CHUNK;
                 else begin cursor<=cursor+3'd4;phase<=SRAM_READ;end
             BACKUP_CHUNK:if(!backup_fill)phase<=BACKUP;
-            BACKUP_IO_ERROR:if(backup_error)finish(IO_ERROR);
+            BACKUP_IO_ERROR:if(backup_error)begin
+                if(PRESERVE && preserving)preserve_end(0);else finish(IO_ERROR);
+            end
             default:phase<=IDLE;
         endcase
     end

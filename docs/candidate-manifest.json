@@ -23,7 +23,7 @@
     },
     {
       "path": "src/fpga/ap_core.qsf",
-      "sha256": "f9f464e16cd7b183d6613f8ffc462c5d49c286a7834f8fd45fbf2465b0772cc3",
+      "sha256": "0b6fd33e6ea19d0a2ca966b65f87a06b42cdeff76736a612627e14b56913dcbc",
       "kind": "qualified-source"
     },
     {
@@ -103,7 +103,7 @@
     },
     {
       "path": "src/fpga/core/core_top.v",
-      "sha256": "a97deb7369cf92170134cd1d85db3b35a9d7358c41aa61ac0cb8de0a1f700328",
+      "sha256": "9f984ec33e391bce8aabaf128240021c18a6ccd39320d4c1271a2f0a040ecd42",
       "kind": "qualified-source"
     },
     {
@@ -248,12 +248,12 @@
     },
     {
       "path": "src/rtl/bus/gba_bus.sv",
-      "sha256": "06a577a112ffa174f567ef2fc601f4b71b0e4afa4ac4cdab847c6364e20ed594",
+      "sha256": "422b3d0b4c1009a005b038be881c05b749a3b2da7a60aaea9e75a09f2174de9f",
       "kind": "qualified-source"
     },
     {
       "path": "src/rtl/cpu/arm7tdmi_core.sv",
-      "sha256": "7de0df00b7567cb0b29550235baf6a81c1d31ce21b0230bfcacd6d588a161599",
+      "sha256": "f182108d6e7a0fd81bb1ed8f4223ff3e18526d64b01581228beb68e2441c1b6e",
       "kind": "qualified-source"
     },
     {
@@ -338,7 +338,7 @@
     },
     {
       "path": "src/rtl/memory/gba_memory_map.sv",
-      "sha256": "94759af8b315ac8e4d14ffdd1093fc292cc4feb51029f193ffad8ab2d7c32e74",
+      "sha256": "780f2bb05c559d3f56425803f6c6da2e36884212890efedf89cbb3cf4ea635be",
       "kind": "qualified-source"
     },
     {
@@ -648,7 +648,7 @@
     },
     {
       "path": "src/rtl/top/gba_system_top.sv",
-      "sha256": "02d46181596d3c11cb508f698d07949ac48b4fac93d2415dd177984bb6b1474c",
+      "sha256": "318b9d719ecf87ef824275dc48a0e2a486152a6d4743132b37ba9a7795a9cf88",
       "kind": "qualified-source"
     },
     {
@@ -698,7 +698,7 @@
     },
     {
       "path": "pocket/Cores/BitBird.GBA/data.json",
-      "sha256": "66e156e54dd38480fe2b062034c14f4bcfbf65fb6e6aedbe2ce136d7ab0dd7d3",
+      "sha256": "3689a5d27d04d3024442354dded7b4e03936452605a80388847e5f054a774ff1",
       "kind": "tested-package"
     },
     {
@@ -848,7 +848,7 @@
     },
     {
       "path": "src/rtl/memory/gba_gamepak_native_backup.sv",
-      "sha256": "339b3f1ab1a4ecc3b02b1df7d28b25e3c76903476b8a6de4db38fe78185d29a6",
+      "sha256": "29c07357c93347f4bb6834df6b7d650331ce8b8f749a867d0982bd095472d8b9",
       "kind": "qualified-source"
     },
     {
@@ -883,12 +883,12 @@
     },
     {
       "path": "src/rtl/memory/gba_gamepak_save.sv",
-      "sha256": "1708f3f837d1dc132557d212732c54ca648b950a03b8613f7603e46526cd4142",
+      "sha256": "89e37897d84b8d6717dd9b6eac9c03dcd60bbe5128c3859cc6526623b4de5781",
       "kind": "qualified-source"
     },
     {
       "path": "src/rtl/memory/gba_gamepak_save_backup.sv",
-      "sha256": "fd44eb3469f0eabed21f7852ce69f98a56345802137623581af01edd5fb85d4c",
+      "sha256": "1bb288cb03bd50805c720130872af1977a7d02337346140badc53639c0eb2587",
       "kind": "qualified-source"
     },
     {

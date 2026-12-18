@@ -52,8 +52,8 @@ The game runs with BitBird's features, including Memories, sleep/wake,
 fast-forward and the overlays. After waking from sleep the screen stays black
 for a moment while the game is copied again and restored.
 
-**Saves.** Save in the game as usual. About 10 seconds after the game saves,
-and again before you quit, the core writes the change back to the cartridge,
+**Saves.** Save in the game as usual. Shortly after the game saves, and
+again before you quit, the core writes the change back to the cartridge,
 so the same save also works in the Pocket's own cartridge mode and on a GBA.
 Quitting waits for a write in progress. Loading a Memory does not change the
 cartridge until the game saves again.
@@ -61,11 +61,12 @@ cartridge until the game saves again.
 Supported cartridge save types: SRAM, 64 KiB Flash (Macronix, SST, Panasonic),
 128 KiB Flash (Macronix, Sanyo), and 512 B and 8 KiB EEPROM.
 
-**Backups.** Before its first write in a session, the core copies the
-cartridge's save to `Saves/gba/BitBird.GBA/<CODE>-NN.sav` (`<CODE>` is the
-game's four-letter code, such as `BPRE`) and reads the copy back. It keeps the
-last eight, `-00` to `-07`; `<CODE>-bk.idx` records which is next. To restore
-one, write it to the cartridge with a cartridge save tool.
+**Backups.** Soon after a game starts, the core copies the cartridge's save
+to `Saves/gba/BitBird.GBA/<CODE>-NN.sav` (`<CODE>` is the game's four-letter
+code, such as `BPRE`) and reads the copy back. It keeps the last eight, `-00`
+to `-07`; `<CODE>-bk.idx` records which is next, and moves on only when a
+session writes to the cartridge. To restore one, write it to the cartridge
+with a cartridge save tool.
 
 If a cartridge can't take a save, for example a Flash chip the core does not
 write or a dirty contact it detects, the core leaves the cartridge untouched

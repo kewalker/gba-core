@@ -103,6 +103,7 @@ module gba_system_top #(
     output wire save_eeprom_commit,       // toggles once per committed game write
 `endif
     input wire cart_large,
+    input wire [4:0] cart_rom_bits,
     input logic [14:0] save_load_addr,
     input logic [31:0] save_load_wdata,
     output wire [31:0] save_load_rdata,
@@ -569,7 +570,7 @@ module gba_system_top #(
         .ff_palette_live,.ff_palette_drawn,.ff_palette_replaying,.guest_tick(bus_guest_tick),
         .ewram_ready, .ewram_rdata, .ewram_req, .ewram_write,
         .ewram_addr, .ewram_wdata, .ewram_size, .controller_keys(controller_keys[9:0]),
-        .save_sram, .save_flash512, .save_eeprom, .cart_large, .save_eeprom_large, .save_load_write, .save_load_addr, .save_load_wdata,
+        .save_sram, .save_flash512, .save_eeprom, .cart_large, .cart_rom_bits, .save_eeprom_large, .save_load_write, .save_load_addr, .save_load_wdata,
 `ifdef GBK_GAMEPAK_EEPROM_WRITEBACK
         .save_eeprom_width, .save_eeprom_commit,
 `endif

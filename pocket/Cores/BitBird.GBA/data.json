@@ -72,7 +72,7 @@
         "extensions": [
           "sav"
         ],
-        "size_maximum": 65536,
+        "size_maximum": 131072,
         "address": "0x14000000",
         "deferload": true
       }

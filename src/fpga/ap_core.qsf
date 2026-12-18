@@ -1015,6 +1015,7 @@ set_global_assignment -name VERILOG_MACRO "GBK_GAMEPAK_BACKUP_RING"
 set_global_assignment -name VERILOG_MACRO "GBK_GAMEPAK_LOADING_SCREEN"
 # Save the session to CODE-unsaved.sav when writeback is refused or fails.
 set_global_assignment -name VERILOG_MACRO "GBK_GAMEPAK_UNSAVED_FALLBACK"
+set_global_assignment -name VERILOG_MACRO "GBK_GAMEPAK_LAUNCH_BACKUP"
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/memory/gba_gamepak_rom_reader.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/memory/gba_gamepak_header_probe.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/memory/gba_gamepak_rom_loader.sv

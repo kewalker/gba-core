@@ -6,15 +6,22 @@
 // lives in the 4-byte CODE-bk.idx, advanced only after the backup verifies.
 // fallback writes the working save to CODE-unsaved.sav instead: no probe and
 // no index, overwritten each time, read back like any backup.
+// DEFER_INDEX (ring only): a defer request verifies its slot without
+// advancing CODE-bk.idx; a later index_only request makes the deferred
+// advance, so a session that never writes the cart reuses its slot. A
+// request dropped part-way stops once the APF command in flight completes.
 module gba_gamepak_save_backup #(
     parameter bit VARIABLE_PROFILE=0,
     parameter bit USE_TIMEOUT_TICK=0,
     parameter bit STREAMING=0,
     parameter integer CHUNK_BYTES=256,
-    parameter integer RING_SLOTS=0
+    parameter integer RING_SLOTS=0,
+    parameter bit DEFER_INDEX=0
 )(
     input wire clk,enable,request,
     input wire fallback,
+    // DEFER_INDEX only; tie low otherwise.
+    input wire defer,index_only,
     input wire timeout_tick,
     input wire half_capacity,
     input wire [31:0] game_code,
@@ -45,6 +52,8 @@ module gba_gamepak_save_backup #(
     reg verifying=0;
     reg [7:0] serial=0;
     reg submitted=0,saw_clear=0;
+    // A verified deferred slot whose index advance is still owed.
+    reg index_due=0;
     // The shared 20-bit host divider gives the same timeout in 8 bits.
     reg [(USE_TIMEOUT_TICK ? 8 : 28)-1:0] elapsed=0;
     reg [VERIFIED_BITS-1:0] verified_words=0;
@@ -76,10 +85,12 @@ module gba_gamepak_save_backup #(
     assign ready=phase==OK;
     assign error=phase==FAILED;
     assign active=phase!=IDLE;
-    assign command_open=enable && !submitted && (phase==PROBE || phase==CREATE || phase==REOPEN ||
+    // An abandoned request issues no further command.
+    wire issue=enable && !submitted && (request || !DEFER_INDEX);
+    assign command_open=issue && (phase==PROBE || phase==CREATE || phase==REOPEN ||
         (RING && (phase==IDX_OPEN || phase==IDX_REOPEN)));
-    assign command_write=enable && !submitted && (phase==WRITE_FILE || (RING && phase==IDX_WRITE));
-    assign command_read=enable && !submitted && (phase==VERIFY_FILE || (RING && phase==IDX_READ));
+    assign command_write=issue && (phase==WRITE_FILE || (RING && phase==IDX_WRITE));
+    assign command_read=issue && (phase==VERIFY_FILE || (RING && phase==IDX_READ));
     assign transfer_address=DATA_BASE;
     assign transfer_offset=STREAMING && !index_phase ? {15'd0,file_offset} : 32'd0;
     assign transfer_length=index_phase ? 32'd4 : STREAMING ? 32'(CHUNK_BYTES) : {14'd0,archive_bytes};
@@ -123,14 +134,20 @@ module gba_gamepak_save_backup #(
         if(verify_pending && expected!=backup_rdata)verify_bad<=1;
         if(RING && phase==IDX_READ && submitted && read_data && bridge_wr && bridge_addr[15:2]==0)
             serial<=bridge_wdata[31:24] & SLOT_MASK;
-        if(!enable)begin phase<=IDLE;serial<=0;submitted<=0;end
+        if(!enable)begin phase<=IDLE;serial<=0;submitted<=0;index_due<=0;end
         else if(phase==IDLE)begin
-            if(request)begin
-                serial<=0;file_offset<=0;verifying<=0;
+            if(request && DEFER_INDEX && RING && index_only)
+                // Keep serial: the owed advance follows the verified slot.
+                phase<=index_due ? IDX_REOPEN : OK;
+            else if(request)begin
+                serial<=0;file_offset<=0;verifying<=0;index_due<=0;
                 phase<=STREAMING && !valid_stream_capacity ? FAILED : fallback ? CREATE : RING ? IDX_OPEN : PROBE;
             end
         end else if(ready || error)begin
             if(!request)phase<=IDLE;
+        end else if(DEFER_INDEX && !request && !submitted)begin
+            // Abandoned: the partial slot is the next one to be reused.
+            phase<=IDLE;
         end else if(fill_chunk)begin
             if(chunk_error)phase<=FAILED;
             else if(chunk_filled)phase<=verifying ? VERIFY_FILE : WRITE_FILE;
@@ -154,8 +171,11 @@ module gba_gamepak_save_backup #(
                     IDX_READ:phase<=command_error==0 ? CREATE : FAILED;
                     // The backup is verified: a failed index update only
                     // means the next session reuses this slot.
-                    IDX_REOPEN:phase<=command_error==0 ? IDX_WRITE : OK;
-                    IDX_WRITE:phase<=OK;
+                    IDX_REOPEN:begin
+                        phase<=command_error==0 ? IDX_WRITE : OK;
+                        if(command_error!=0)index_due<=0;
+                    end
+                    IDX_WRITE:begin phase<=OK;index_due<=0;end
                     WRITE_FILE:if(command_error!=0)phase<=FAILED;
                         else if(!STREAMING || last_chunk)phase<=REOPEN;
                         else begin file_offset<=chunk_end[16:0];phase<=FILL_CHUNK;end
@@ -165,7 +185,10 @@ module gba_gamepak_save_backup #(
                         else if(STREAMING)begin file_offset<=0;verifying<=1;phase<=FILL_CHUNK;end
                         else phase<=VERIFY_FILE;
                     VERIFY_FILE:if(command_error!=0 || verified_words!=verify_count || verify_bad)phase<=FAILED;
-                        else if(!STREAMING || last_chunk)phase<=RING && !fallback ? IDX_REOPEN : OK;
+                        else if(!STREAMING || last_chunk)begin
+                            if(DEFER_INDEX && RING && !fallback && defer)begin phase<=OK;index_due<=1;end
+                            else phase<=RING && !fallback ? IDX_REOPEN : OK;
+                        end
                         else begin file_offset<=chunk_end[16:0];phase<=FILL_CHUNK;end
                     default:phase<=FAILED;
                 endcase

@@ -887,6 +887,19 @@ wire [16:0] cart_backup_chunk_offset;
 wire cart_write_idle=cart_boot_release_ack && dataslot_allcomplete && !gba_save_export &&
     !pstate_transport_busy && !cart_backup_active &&
     !savestate_start && !savestate_load && !dataslot_requestread && !dataslot_requestwrite;
+// Launch backup: the pre-write backup is taken while the game runs, so a
+// quit right after the first save waits only for the cartridge write. It
+// runs only while no host transfer, Memory or reset is pending, and stops
+// at the next cartridge read when one arrives.
+wire cart_backup_defer,cart_backup_index_only;
+`ifdef GBK_GAMEPAK_LAUNCH_BACKUP
+wire cart_preserve_allowed=cart_boot_release_ack && cart_stats_done && dataslot_allcomplete && !gba_save_export &&
+    !pstate_transport_busy && !savestate_start && !savestate_load && !dataslot_requestread && !dataslot_requestwrite &&
+    !savestate_start_busy && !savestate_load_busy && !pstate_busy && !pstate_reset_request;
+`else
+wire cart_preserve_allowed=1'b0;
+assign {cart_backup_defer,cart_backup_index_only}=2'b00;
+`endif
 `ifdef GBK_GAMEPAK_EEPROM_WRITEBACK
 `else
 wire cart_commit_start;
@@ -949,6 +962,9 @@ gba_gamepak_save #(.LINEAR_SAVE(CART_LINEAR_WRITEBACK)
 `ifdef GBK_GAMEPAK_SHARED_EEPROM
     ,.EEPROM_MEDIA(1)
 `endif
+`ifdef GBK_GAMEPAK_LAUNCH_BACKUP
+    ,.PRESERVE(1)
+`endif
     ) gamepak_save(
 `ifdef GBK_GAMEPAK_FLASH128
     .large_save(cart_save_large),
@@ -958,6 +974,18 @@ gba_gamepak_save #(.LINEAR_SAVE(CART_LINEAR_WRITEBACK)
     .writeback_allowed(cart_eeprom_allowed),
 `else
     .eeprom(1'b0),.eeprom_narrow(1'b0),.write_permitted(1'b0),.writeback_allowed(),
+`endif
+    .preserve_allowed(cart_preserve_allowed),
+`ifdef GBK_GAMEPAK_LAUNCH_BACKUP
+`ifdef GBK_GAMEPAK_EEPROM_WRITEBACK
+    .guest_write(guest_save_written || cart_eeprom_commit_now),
+`else
+    .guest_write(guest_save_written),
+`endif
+    .backup_defer(cart_backup_defer),.backup_index_only(cart_backup_index_only),
+`else
+    .guest_write(1'b0),
+    .backup_defer(),.backup_index_only(),
 `endif
     .clk(clk_74a),.enable(cart_save_enabled),.import_start(cart_save_import_start),
     .commit_start(cart_commit_start),.locked(cart_save_locked),.linear_save(cart_save_linear),
@@ -1023,7 +1051,11 @@ gba_gamepak_save_backup #(.VARIABLE_PROFILE(CART_LINEAR_WRITEBACK),.USE_TIMEOUT_
     // Keep the last eight pre-write images: CODE-00..07.sav plus CODE-bk.idx.
     ,.RING_SLOTS(8)
 `endif
+`ifdef GBK_GAMEPAK_LAUNCH_BACKUP
+    ,.DEFER_INDEX(1)
+`endif
     ) gamepak_backup(
+    .defer(cart_backup_defer),.index_only(cart_backup_index_only),
 `ifdef GBK_GAMEPAK_SHARED_EEPROM
     .clk(clk_74a),.enable(cart_save_enabled),.request(cart_save_backup_request),
     .fallback(cart_save_backup_fallback),
@@ -1379,9 +1411,23 @@ assign gba_log_data = 0;
     wire gba_eeprom_large_s;
     synch_3 eeprom_size_sync(gba_eeprom_large,gba_eeprom_large_s,clk_74a);
     reg gba_cart_large=0;
+    // A physical cartridge's ROM mirrors above its measured power-of-two
+    // size, as the Game Pak ignores the higher address lines. ROM files
+    // keep their unmirrored layout.
+    reg [4:0] gba_cart_rom_bits=0;
+    function [4:0] mirrored_rom_bits;
+        input [31:0] bytes;
+        integer bit_index;
+        begin
+            mirrored_rom_bits=0;
+            for(bit_index=10;bit_index<25;bit_index=bit_index+1)
+                if(bytes==(32'd1<<bit_index))mirrored_rom_bits=bit_index[4:0];
+        end
+    endfunction
     always @(posedge clk_74a) begin
         if(gba_cart_load_write) begin
 `ifdef GBK_GAMEPAK_BOOT_TRIAL
+            gba_cart_rom_bits<=cart_trial_selected ? mirrored_rom_bits(cart_boot_bytes) : 5'd0;
             if(cart_trial_selected) gba_cart_large<=cart_boot_bytes>32'h01000000;
             else
 `endif
@@ -1546,6 +1592,9 @@ assign gba_log_data = 0;
 `endif
 `endif
         ),.owners_idle(dataslot_allcomplete && !gba_save_export
+`ifdef GBK_GAMEPAK_LAUNCH_BACKUP
+            && !cart_backup_active
+`endif
 `ifdef GBK_GAMEPAK_AUTO_WRITEBACK
             && !cart_save_busy
 `endif
@@ -1693,6 +1742,12 @@ core_bridge_cmd #(.BOOT_DIAGNOSTIC(GBA_BOOT_DIAGNOSTIC),.BOOT_DIAGNOSTIC_POLLS(G
 `endif
 `ifdef GBK_GAMEPAK_AUTO_WRITEBACK
         && !cart_save_flush_block
+`endif
+`ifdef GBK_GAMEPAK_LAUNCH_BACKUP
+        // The Pocket does not answer a core command while it waits for this
+        // reply, so an abandoned launch backup's command is awaited only
+        // when a game save still needs the writer for its flush.
+        && !(cart_backup_active && cart_save_pending)
 `endif
 `ifdef GBK_GAMEPAK_NATIVE_PREFLIGHT
         && (!cart_trial_selected || cart_native_reset_quiet)
@@ -2805,7 +2860,7 @@ gba_system_top #(.RTC_PERSISTENCE(GBA_RTC_PERSISTENCE),.EEPROM(GBA_EEPROM),.EXTE
     .save_flash512_signature(gba_save_flash512_signature),.save_flash1m_signature(gba_save_flash1m_signature),
 `endif
 `endif
-    .save_eeprom(gba_save_eeprom),.save_eeprom_large(gba_eeprom_large),.cart_large(gba_cart_large),
+    .save_eeprom(gba_save_eeprom),.save_eeprom_large(gba_eeprom_large),.cart_large(gba_cart_large),.cart_rom_bits(gba_cart_rom_bits),
 `ifdef GBK_GAMEPAK_EEPROM_WRITEBACK
     .save_eeprom_width(gba_eeprom_game_width),.save_eeprom_commit(gba_eeprom_commit),
 `endif

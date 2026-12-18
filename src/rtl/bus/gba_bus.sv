@@ -68,6 +68,7 @@ module gba_bus #(
     input logic save_load_write,
     input wire save_sram, save_flash512,
     input wire save_eeprom, cart_large,
+    input wire [4:0] cart_rom_bits,
     output wire save_eeprom_large,
 `ifdef GBK_GAMEPAK_EEPROM_WRITEBACK
     output wire [1:0] save_eeprom_width,  // {6-bit seen, 14-bit seen} from the game
@@ -342,7 +343,7 @@ module gba_bus #(
     wire cpu_allow,dma_allow,gba_tick;
     assign guest_tick=FAST_CPU ? gba_tick : 1'b1;
     wire io_tick_hold;
-    wire timing_code,timing_thumb,timing_exec,timing_irq,timing_refill;
+    wire timing_code,timing_thumb,timing_exec,timing_irq,timing_refill,timing_hidden;
     wire [3:0] timing_internal_cycles;
     wire dma_timing_active,dma_timing_access,dma_timing_write;
     wire [31:0] dma_timing_addr;
@@ -353,7 +354,9 @@ module gba_bus #(
         .dma_active(dma_timing_active),.ewram_req,.ewram_ready,.ewram_write,
         .profile(debug_stall_profile));
     generate if(FAST_CPU) begin : native_execution
-        gba_cycle_scheduler #(.REGION_PROFILE(REGION_PROFILE),.LOOKAHEAD(EXECUTION_LOOKAHEAD)) scheduler(.clk,.reset,.tick_hold(io_tick_hold),.cpu_req,.cpu_ready,.cpu_write,
+        gba_cycle_scheduler #(.REGION_PROFILE(REGION_PROFILE),.LOOKAHEAD(EXECUTION_LOOKAHEAD)) scheduler(.clk,.reset,.tick_hold(io_tick_hold),
+            // The CPU's prefetch-shadow read costs no GBA cycles.
+            .cpu_req(cpu_req && !timing_hidden),.cpu_ready,.cpu_write,
 `ifdef GBK_FAST_FORWARD
             .fast_forward,
             .cpu_halted(execution_halted),
@@ -399,7 +402,7 @@ module gba_bus #(
 `ifdef GBK_CPU_OVERLAP
         .research_fetch_pc(research_fetch_pc),
 `endif
-        .execution_enable(cpu_allow),.timing_code,.timing_thumb,.timing_exec,.timing_irq,.timing_internal_cycles,.timing_refill,
+        .execution_enable(cpu_allow),.timing_code,.timing_thumb,.timing_exec,.timing_irq,.timing_internal_cycles,.timing_refill,.timing_hidden,
         .bus_valid(cpu_req), .bus_write(cpu_write), .bus_size(cpu_size),.bus_lock(cpu_bus_lock),
         .bus_addr(cpu_addr), .bus_wdata(cpu_wdata), .bus_rdata(cpu_rdata), .bus_fetch_rdata(mem_rdata),
         .bus_ready(cpu_ready), .irq(peripheral_irq), .debug_pc,
@@ -513,7 +516,7 @@ module gba_bus #(
         .ff_palette_live,.ff_palette_drawn,.ff_palette_replaying,
         .ewram_ready, .ewram_rdata, .ewram_req, .ewram_write,
         .ewram_addr, .ewram_wdata, .ewram_size, .controller_keys,
-        .save_sram, .save_flash512, .save_eeprom, .cart_large, .save_eeprom_large, .save_load_write, .save_load_addr, .save_load_wdata,
+        .save_sram, .save_flash512, .save_eeprom, .cart_large, .cart_rom_bits, .save_eeprom_large, .save_load_write, .save_load_addr, .save_load_wdata,
 `ifdef GBK_GAMEPAK_EEPROM_WRITEBACK
         .save_eeprom_width, .save_eeprom_commit,
 `endif

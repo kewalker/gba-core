@@ -69,6 +69,10 @@ module gba_memory_map #(
     input  logic save_load_write,
     input wire save_sram, save_flash512,
     input wire save_eeprom, cart_large,
+    // Address bits of a mirrored cartridge ROM (0: no mirroring). A Game Pak
+    // ignores the address lines above its ROM, so a 1 MiB ROM repeats
+    // through the whole ROM space; Classic NES Series games rely on it.
+    input wire [4:0] cart_rom_bits,
     output wire save_eeprom_large,
 `ifdef GBK_GAMEPAK_EEPROM_WRITEBACK
     output wire [1:0] save_eeprom_width,  // {6-bit seen, 14-bit seen} from the game
@@ -630,8 +634,20 @@ module gba_memory_map #(
     wire hit_vram  = (addr[31:24] == 8'h06);
     wire hit_oam   = (addr[31:24] == 8'h07);
     (* altera_attribute="-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] eeprom_sync=0,large_rom_sync=0;
+    (* altera_attribute="-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [9:0] rom_bits_sync=0;
+    reg [24:0] cart_rom_mask={25{1'b1}};
+    wire [31:0] cart_offset=(dma_active ? dma_addr : addr) - 32'h08000000;
     always @(posedge clk) begin
         eeprom_sync<={eeprom_sync[0],save_eeprom===1'b1};
+`ifdef GBK_SIM
+        // Benches that leave the port unconnected see an unmirrored ROM.
+        rom_bits_sync<={rom_bits_sync[4:0],(^cart_rom_bits)===1'bx ? 5'd0 : cart_rom_bits};
+`else
+        rom_bits_sync<={rom_bits_sync[4:0],cart_rom_bits};
+`endif
+        // Settled long before the game runs; registered off the address path.
+        cart_rom_mask<=rom_bits_sync[9:5]==0 || rom_bits_sync[9:5]>=25 ? 25'h1ffffff :
+            ~(25'h1ffffff << rom_bits_sync[9:5]);
         large_rom_sync<={large_rom_sync[0],cart_large===1'b1};
     end
     wire eeprom_selected=EEPROM && eeprom_sync[1]
@@ -1206,7 +1222,7 @@ module gba_memory_map #(
             end else if (!cart_port_busy && !cart_cpu_response_valid && !cart_dma_response_valid) begin
                 // The idle port follows the candidate address; a request
                 // below latches it by setting busy (no decode on the load).
-                cart_addr <= (dma_active ? dma_addr : addr) - 32'h08000000;
+                cart_addr <= {cart_offset[31:25],cart_offset[24:0] & cart_rom_mask};
 `ifdef GBK_GAMEPAK_NATIVE_BUS
                 if(native_cart)begin
                     if(dma_active && dma_req && native_dma_access)begin

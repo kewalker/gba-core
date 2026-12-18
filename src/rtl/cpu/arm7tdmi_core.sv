@@ -61,6 +61,8 @@ module arm7tdmi_core #(
 `endif
     output wire timing_code,timing_thumb,timing_exec,timing_irq,
     output reg [3:0] timing_internal_cycles,
+    // An access the cycle scheduler must not charge (prefetch shadow read).
+    output wire timing_hidden,
     output reg timing_refill,
     output logic        bus_valid,
     output logic        bus_write,
@@ -135,7 +137,22 @@ module arm7tdmi_core #(
     // Captured on the response; register writes use only the registered
     // copy, so no path runs from the bus response into a write.
     wire [31:0] load_capture_data=swap_active && swap_write_phase ? swap_result : bus_rdata;
-    wire [31:0] fetch_rdata=FETCH_DATA_PORT ? bus_fetch_rdata : bus_rdata;
+    wire [31:0] fetch_rdata_bus=FETCH_DATA_PORT ? bus_fetch_rdata : bus_rdata;
+    // Prefetch shadow. The ARM7TDMI has already fetched the next two
+    // instructions when a store executes, so a store over either of them
+    // takes effect only on a later fetch; the Classic NES Series games check
+    // this. This core fetches on demand, so a single-register store whose
+    // word address may hit that window (low 8 bits of the two words, set at
+    // execute) first reads the old word, without a cycle charge, and the next
+    // fetch of exactly that word returns it. The shadow ends on any other
+    // fetch, except the window's earlier word.
+    wire smc_read;
+    reg smc_valid=0,smc_done=0,smc_prev_ok=0;
+    reg [7:0] smc_w1=0,smc_w2=0;
+    reg [29:0] smc_addr=0;
+    reg [31:0] smc_data=0;
+    wire smc_hit;
+    wire [31:0] fetch_rdata=smc_hit ? smc_data : fetch_rdata_bus;
     wire [31:0] load_bus_data=load_q;
     wire [1:0] load_lo=load_lo_q;
     // The aligned halfword containing the address.
@@ -1024,6 +1041,15 @@ module arm7tdmi_core #(
     // (or a load completing) a fetch can only be a fetch-ahead.
     wire [31:0] fetch_pc=instr_fetch_pending ? pending_fetch_pc :
         TIMED_EXECUTION && (exec_pending || decode_pending || load_finish) ? overlap_pc : r[15];
+`ifndef GBK_CPU_NO_PREFETCH_SHADOW
+    assign smc_hit=smc_valid && fetch_pc[31:2]==smc_addr;
+    assign smc_read=TIMED_EXECUTION && data_cycle && !data_load && !swap_active && !block_cycle && !smc_done &&
+        (transfer_addr[9:2]==smc_w1 || transfer_addr[9:2]==smc_w2);
+`else
+    assign smc_hit=1'b0;
+    assign smc_read=1'b0;
+`endif
+    assign timing_hidden=smc_read;
 `ifdef GBK_CPU_OVERLAP
     assign research_fetch_pc=fetch_pc;
     wire [31:0] overlap_address_pc=fetch_pc;
@@ -1031,10 +1057,10 @@ module arm7tdmi_core #(
     assign bus_valid  = !reset && !halted && (data_cycle || (block_cycle && !block_prime) ||
                                   overlap_issue || instr_fetch_pending ||
                                   (!exec_pending && !decode_pending && !load_finish && !block_finish && !block_cycle && fetch_enabled && !irq_pending));
-    assign bus_write  = swap_active ? swap_write_phase : block_cycle ? !block_load : (data_cycle && !data_load);
+    assign bus_write  = swap_active ? swap_write_phase : block_cycle ? !block_load : (data_cycle && !data_load && !smc_read);
     // Fetches return the aligned instruction word in both ARM and Thumb.
     // Data width persists after a load/store and must tag only that cycle.
-    assign bus_size   = !data_cycle || block_cycle ? 2'b10 :
+    assign bus_size   = !data_cycle || block_cycle || smc_read ? 2'b10 :
                         (data_byte ? 2'b00 : (data_half ? 2'b01 : 2'b10));
 `ifdef GBK_SAVESTATE
     // Timed SWP already owns data_cycle and its registered transfer address.
@@ -1836,6 +1862,7 @@ module arm7tdmi_core #(
 `endif
         if (reset) begin
             transfer_addr <= 0;
+            smc_valid<=0;smc_done<=0;
             swap_active<=0;swap_write_phase<=0;swap_store<=0;swap_result<=0;
             transfer_writeback <= 0;
             r[15] <= RESET_PC;
@@ -1991,8 +2018,12 @@ module arm7tdmi_core #(
             end else if(restore_flush)restore_flush<=0;
 `endif
         end else if(!halted) begin
+            if(!data_cycle)smc_done<=0;
             if(exec_pending) begin
                 transfer_addr <= thumb || instr[24] ? alu_result : `GBK_RF_RAW_RN;
+                // Words of the next two instructions after this one.
+                smc_w1<=r[15][9:2]+(thumb ? {7'd0,r[15][1]} : 8'd1);
+                smc_w2<=r[15][9:2]+(thumb ? 8'd1 : 8'd2);
                 transfer_writeback <= alu_result;
             end
             // One-cycle pulse used by the bus diagnostics.  The sticky
@@ -2767,6 +2798,11 @@ module arm7tdmi_core #(
                 block_next_q <= first_reg(block_remaining & ~(16'b1 << block_reg_index) & ~(16'b1 << block_next_q));
                 block_addr <= block_addr + 4;
             end
+        end else if (bus_ready && smc_read) begin
+            // Old word of a store into the fetched window; the store follows.
+            smc_data<=bus_fetch_rdata;smc_addr<=transfer_addr[31:2];
+            smc_valid<=1;smc_done<=1;
+            smc_prev_ok<=transfer_addr[9:2]==smc_w2 && smc_w1!=smc_w2;
         end else if (bus_ready && data_cycle && swap_active && !swap_write_phase) begin
             swap_result<=bus_rdata;swap_write_phase<=1;
         // Timed stores also complete through load_finish: their PC update
@@ -2838,6 +2874,9 @@ module arm7tdmi_core #(
         // Fetch response. Decode is empty or advancing in this clock.
         if(!reset && !halted && bus_ready && bus_valid && !data_cycle && !block_cycle)begin
             instr_fetch_pending<=0;
+            // The shadowed word is used once; only the window's earlier word
+            // may be fetched before it.
+            if(smc_valid && (smc_hit || !(smc_prev_ok && fetch_pc[9:2]==smc_addr[7:0]-8'd1)))smc_valid<=0;
             // A response to a fetch issued before IRQ became pending is not
             // the vector word and must not be executed with PC=00000018.
             if(!(irq_pending && instr_fetch_pending))begin
