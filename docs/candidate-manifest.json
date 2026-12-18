@@ -1,20 +1,20 @@
 {
   "schema": 1,
   "identity": "BitBird.GBA",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "release_version": {
-    "version": "0.5.0",
-    "tag": "v0.5.0",
-    "date": "2026-12-13"
+    "version": "0.5.1",
+    "tag": "v0.5.1",
+    "date": "2026-12-17"
   },
-  "image_sha256": "6efa615ecc98f81dcf210e5315f40075220661970ea065fbb29190357175a896",
+  "image_sha256": "d1774978be69dda1cf942bf3534ddab5a8b074942f960e0c933c378c0890d3d4",
   "timing": {
-    "setup_ns": 0.439,
-    "hold_ns": 0.045,
-    "alms": 18097,
+    "setup_ns": 0.192,
+    "hold_ns": 0.069,
+    "alms": 18178,
     "physical_audits": 27
   },
-  "scope": "Full-feature public source rebuild, including Play Cartridge, with passing timing and 27 physical audits; image identical to the hardware-tested 0.5.0 candidate.",
+  "scope": "Full-feature public source rebuild, including Play Cartridge, with passing timing and 27 physical audits; image identical to the hardware-tested 0.5.1 candidate.",
   "files": [
     {
       "path": "src/fpga/ap_core.qpf",
@@ -688,12 +688,12 @@
     },
     {
       "path": "pocket/Cores/BitBird.GBA/bitstream.rbf_r",
-      "sha256": "6efa615ecc98f81dcf210e5315f40075220661970ea065fbb29190357175a896",
+      "sha256": "d1774978be69dda1cf942bf3534ddab5a8b074942f960e0c933c378c0890d3d4",
       "kind": "timing-validated-image"
     },
     {
       "path": "pocket/Cores/BitBird.GBA/core.json",
-      "sha256": "64a9fb0ad444631a07ff5c731f280cb4900c92ff157f583a53b00e92f45101b4",
+      "sha256": "62af220f4ebbb102ef90d75f11152045427c9923ff40e58842514bc34f86c0fc",
       "kind": "release-metadata"
     },
     {
@@ -708,7 +708,7 @@
     },
     {
       "path": "pocket/Cores/BitBird.GBA/info.txt",
-      "sha256": "efb180360f30658a19ca0f60e1ae0f87c2baaca8111ca1c81b59d87b51363971",
+      "sha256": "9bda2a75c14b91a40506a18a1ed5b8419c6bfc3c5c99cc59fa03c2294ae57f8b",
       "kind": "tested-package"
     },
     {
@@ -920,11 +920,16 @@
       "path": "docs/build-validation-0.5.0-receipt.json",
       "sha256": "d7118556806ede3085aa158c391922afbf6af3960c62438cd23228a82a85157b",
       "kind": "build-validation"
+    },
+    {
+      "path": "docs/build-validation-0.5.1-receipt.json",
+      "sha256": "4431cacebc4387e8d18126c8c6c43093900bf5ced645aaf02808228fa8f4d7d6",
+      "kind": "build-validation"
     }
   ],
   "hardware_acceptance": {
     "new_hardware_test": true,
-    "date": "2026-12-13",
-    "scope": "0.5.0: owner Pocket tests of the final image: music and sound effects in Final Fantasy Tactics Advance and a Pokemon game, fast-forward at Max, a Memory saved and loaded, and a cartridge save. Owner Pocket tests of the previous candidate, identical except for sound register reads: music at normal speed in Final Fantasy Tactics Advance and other games after the sound DMA fix; fast-forward at 2x and Max, including Final Fantasy I menus and scrolling; cartridge writeback in FireRed (128 KiB Flash), Golden Sun (64 KiB Flash), Dawn of Souls (SRAM) and The Minish Cap (EEPROM); an RTC game clock; a Memory saved and loaded; sleep/wake with the playtime total; and the docked aspect settings. 0.4.0: owner Pocket tests of the identical image: Docked and Handheld aspect settings, switching on dock and undock, with Display Mode off; fast-forward in the Final Fantasy IV world map and the Final Fantasy I airship (horizon correct), normal-speed play in both, and a Memory saved and loaded. Owner Pocket tests of the earlier development candidates: cartridge writeback and pre-write backups in FireRed (128 KiB Flash), Golden Sun (64 KiB Flash), Dawn of Souls (SRAM) and The Minish Cap (EEPROM, now through the shared save controller); playtime overlay and total across sleep/wake; a Pokemon ROM in-game clock, offline and across sleep/wake; the Check cart message with an empty slot; and, on the identical image, the fast-forward toggle and turbo. 0.3.1: owner Pocket test of the identical image: Dawn of Souls kept its saved playtime total across Play Cartridge sleep/wake. 0.3.0: owner Pocket tests of the development candidates: cartridge writeback in FireRed (128 KiB Flash), Golden Sun (64 KiB Flash), Dawn of Souls (SRAM) and The Minish Cap (EEPROM); Memories in cartridge and ROM games; cartridge pulled during play and before a save; power-off shortly after a save; sleep/wake in Dawn of Souls; and, on the identical final image, the Final Fantasy I airship view and the regression games"
+    "date": "2026-12-17",
+    "scope": "0.5.1: owner Pocket tests of the final image: Final Fantasy, two Zelda games and Pokemon. The previous candidate, identical except for the fitter seed, started The Legend of Zelda (Classic NES Series) from its cartridge. Earlier candidates quit cleanly right after a FireRed cartridge save, slept and woke after a background backup, quit right after waking, and left the backup index unchanged in a session without a save. 0.5.0: owner Pocket tests of the final image: music and sound effects in Final Fantasy Tactics Advance and a Pokemon game, fast-forward at Max, a Memory saved and loaded, and a cartridge save. Owner Pocket tests of the previous candidate, identical except for sound register reads: music at normal speed in Final Fantasy Tactics Advance and other games after the sound DMA fix; fast-forward at 2x and Max, including Final Fantasy I menus and scrolling; cartridge writeback in FireRed (128 KiB Flash), Golden Sun (64 KiB Flash), Dawn of Souls (SRAM) and The Minish Cap (EEPROM); an RTC game clock; a Memory saved and loaded; sleep/wake with the playtime total; and the docked aspect settings. 0.4.0: owner Pocket tests of the identical image: Docked and Handheld aspect settings, switching on dock and undock, with Display Mode off; fast-forward in the Final Fantasy IV world map and the Final Fantasy I airship (horizon correct), normal-speed play in both, and a Memory saved and loaded. Owner Pocket tests of the earlier development candidates: cartridge writeback and pre-write backups in FireRed (128 KiB Flash), Golden Sun (64 KiB Flash), Dawn of Souls (SRAM) and The Minish Cap (EEPROM, now through the shared save controller); playtime overlay and total across sleep/wake; a Pokemon ROM in-game clock, offline and across sleep/wake; the Check cart message with an empty slot; and, on the identical image, the fast-forward toggle and turbo. 0.3.1: owner Pocket test of the identical image: Dawn of Souls kept its saved playtime total across Play Cartridge sleep/wake. 0.3.0: owner Pocket tests of the development candidates: cartridge writeback in FireRed (128 KiB Flash), Golden Sun (64 KiB Flash), Dawn of Souls (SRAM) and The Minish Cap (EEPROM); Memories in cartridge and ROM games; cartridge pulled during play and before a save; power-off shortly after a save; sleep/wake in Dawn of Souls; and, on the identical final image, the Final Fantasy I airship view and the regression games"
   }
 }

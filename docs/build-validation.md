@@ -1,3 +1,35 @@
+# 0.5.1 full-feature rebuild
+
+Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with
+fitter seed 5. Minimum setup slack was +0.192 ns and minimum hold slack was
++0.069 ns, using 18,178 ALMs. All 27 physical audits passed. The bitstream is
+the hardware-tested development candidate. See the
+[0.5.1 build receipt](build-validation-0.5.1-receipt.json).
+
+Source changes from 0.5.0: Play Cartridge takes the pre-write save backup in
+the background after launch and advances the backup index while the game is
+still saving, so a quit or sleep after a save no longer waits for the backup;
+a reset waits for the backup writer only when a game save still needs it;
+the backup slot accepts 128 KiB files; a store over one of the next two
+instructions leaves the already fetched instruction to run, as on the
+ARM7TDMI; and a power-of-two cartridge ROM mirrors above its size.
+
+Simulation: the lockstep differential CPU harness against the 0.4.0 CPU
+(24 of 24 instruction streams, 5,912,421 instructions; runs end where a
+store hits the prefetch window, which the reference does not model) and 45
+CPU oracles passed; a 251-bench system sweep matched 0.5.0 except two backup
+benches whose older copies lack the new ports, and whose current versions
+pass; 77 cartridge benches passed, including new launch-backup and ROM-mirror
+benches; and the Memories machine roundtrip and serial CPU state roundtrip
+passed.
+
+On Pocket, the final image played Final Fantasy, two Zelda games and Pokémon.
+The previous candidate, identical except for the fitter seed, started The
+Legend of Zelda (Classic NES Series) from its cartridge. Earlier candidates
+quit cleanly right after a FireRed cartridge save, slept and woke after a
+background backup, quit right after waking, and left the backup index unchanged
+in a session without a save.
+
 # 0.5.0 full-feature rebuild
 
 Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with

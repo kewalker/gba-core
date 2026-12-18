@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.1 — 2026-12-17
+
+Play Cartridge fixes.
+
+- **Quitting after a save**: quitting or putting the Pocket to sleep right
+  after saving on a cartridge no longer ends with "Core won't enter reset"
+  or "Error while stopping FPGA core".
+- **Classic NES Series cartridges**, such as The Legend of Zelda, now start
+  instead of staying on a black screen after the Game Boy logo.
+
+Saves, settings and sidecars from 0.5.0 carry over unchanged.
+
 ## 0.5.0 — 2026-12-13
 
 Faster fast-forward, cleaner fast-forward pictures and better sound.
