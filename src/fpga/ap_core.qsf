@@ -826,7 +826,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/overlay/gba_rtc_persistenc
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/memory/gba_gamepak_eeprom.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../rtl/overlay/gba_save_datatable.sv
 
-set_global_assignment -name SEED 41
+set_global_assignment -name SEED 5
 set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER 3.0
 set_global_assignment -name ROUTER_TIMING_OPTIMIZATION_LEVEL MAXIMUM
 

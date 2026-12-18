@@ -23,7 +23,7 @@
     },
     {
       "path": "src/fpga/ap_core.qsf",
-      "sha256": "0b6fd33e6ea19d0a2ca966b65f87a06b42cdeff76736a612627e14b56913dcbc",
+      "sha256": "185db112b6fa527c16f3918059bc0004cb2bf92d3f4f7e77473febf375e5860b",
       "kind": "qualified-source"
     },
     {
