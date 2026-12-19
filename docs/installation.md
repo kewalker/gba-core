@@ -1,4 +1,4 @@
-# Installation and use — GBA by BitBird 0.5.1
+# Installation and use — GBA by BitBird 0.5.2
 
 Install the versioned package from the repository Releases page when available.
 BIOS and game files are not included. You need an Analogue Pocket, an SD card and your own GBA files.
@@ -13,9 +13,10 @@ See [Analogue's OS 2.0 notes](https://www.analogue.co/support/pocket/firmware/2.
 ## Install
 
 1. Back up the card, including Cores, Assets, Saves, Settings and Memories.
-2. Extract `BitBird.GBA_0.5.1.zip` to a temporary directory on your computer.
-3. Merge its `Cores`, `Platforms` and `Assets` folders into the card root. Merge
-   matching folders; do not replace or erase whole card directories. Keep other
+2. Extract `BitBird.GBA_0.5.2.zip` to a temporary directory on your computer.
+3. Merge its `Cores`, `Platforms`, `Assets` and `Saves` folders into the card root. Merge
+   matching folders; do not replace or erase whole card directories. **Replacing
+   `Saves` would delete your saves.** On a Mac, choose Merge, not Replace. Keep other
    cores and existing game/save data. The README, source information and license
    files in the ZIP are documentation, not extra files to put in the core folder.
 4. Put your 16,384-byte BIOS at `Assets/gba/common/gba_bios.bin`.
@@ -66,7 +67,8 @@ to `Saves/gba/BitBird.GBA/<CODE>-NN.sav` (`<CODE>` is the game's four-letter
 code, such as `BPRE`) and reads the copy back. It keeps the last eight, `-00`
 to `-07`; `<CODE>-bk.idx` records which is next, and moves on only when a
 session writes to the cartridge. To restore one, write it to the cartridge
-with a cartridge save tool.
+with a cartridge save tool. If that folder is missing, the first session's
+backup goes to `Assets/gba/common/` instead.
 
 If a cartridge can't take a save, for example a Flash chip the core does not
 write or a dirty contact it detects, the core leaves the cartridge untouched

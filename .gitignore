@@ -18,6 +18,7 @@ __pycache__/
 gba_bios.bin
 
 !pocket/Cores/BitBird.GBA/
+!pocket/Saves/gba/BitBird.GBA/
 
 # Local historical packages are retained privately, never pushed.
 release-candidate/

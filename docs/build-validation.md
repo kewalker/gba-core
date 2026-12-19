@@ -1,3 +1,27 @@
+# 0.5.2 full-feature rebuild
+
+Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with
+fitter seed 5. Minimum setup slack was +0.208 ns and minimum hold slack was
++0.113 ns, using 18,140 ALMs. All 27 physical audits passed. The bitstream is
+the hardware-tested development candidate. See the
+[0.5.2 build receipt](build-validation-0.5.2-receipt.json).
+
+Source change from 0.5.1, in the cartridge save backup writer only: the Pocket
+answers "created" for a file in a folder that does not exist, and creates
+nothing. The writer now opens its index file again without the create flag. If
+the file is not there, that session's backups go to `Assets/gba/common/`. The
+package also includes the backup folder.
+
+Simulation: 77 cartridge benches passed. The backup ring and launch backup
+benches now cover a missing folder, both folders missing, the unsaved-session
+file, and a quit right after a save without the folder; the 0.5.1 writer fails
+them.
+
+On Pocket, with the backup folder removed, a Golden Sun cartridge was saved and
+quit right away without an error, and the backup was in `Assets/gba/common/`.
+The Pocket created the normal folder on that quit. The next session had the
+save and put its backup in the normal folder.
+
 # 0.5.1 full-feature rebuild
 
 Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with

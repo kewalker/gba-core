@@ -1,11 +1,12 @@
-# GBA by BitBird — 0.5.1
+# GBA by BitBird — 0.5.2
 
 Game Boy Advance compatible openFPGA core for Analogue Pocket. Plays GBA
 cartridges directly (Play Cartridge), with saves written back to the cart,
 as well as ROMs from the SD card.
 
-Merge the supplied Cores, Platforms and Assets folders into your Pocket card.
-Back up first; do not replace entire card folders or erase existing saves.
+Merge the supplied Cores, Platforms, Assets and Saves folders into your Pocket card.
+Back up first, and merge the folders: replacing `Saves` would delete your saves.
+On a Mac, choose Merge, not Replace.
 Place your own 16 KiB BIOS at Assets/gba/common/gba_bios.bin and uncompressed
 GBA games under Assets/gba/common. BIOS, games and saves are not included.
 

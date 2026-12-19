@@ -114,7 +114,7 @@ documented in docs/build-validation.md.
                 committed = subprocess.check_output(['git', '-C', str(ROOT), 'show', f'{source_commit}:{name}'])
                 require(z.read(name) == committed, 'Source export missing required file: ' + name)
         sums = ''.join(sha(f) + '  ' + f.name + '\n' for f in (archive, source))
-        (out / 'SHA256SUMS.txt').write_text(sums, encoding='utf-8')
+        (out / 'SHA256SUMS.txt').write_text(sums, encoding='utf-8', newline='\n')
         receipt.update(status='PASS', image_sha256=sha(image), verified_package_files=len(expected),
                        archive=dict(path=archive.name, sha256=sha(archive)),
                        corresponding_source=dict(path=source.name, sha256=sha(source)),

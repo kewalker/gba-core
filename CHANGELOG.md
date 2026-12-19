@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.2 — 2026-12-19
+
+- **Cartridge saves**: fixed saves failing, with an error on quit, when the SD
+  card didn't have the core's backup folder yet.
+
+Saves, settings and sidecars from 0.5.1 carry over unchanged.
+
 ## 0.5.1 — 2026-12-17
 
 Play Cartridge fixes.
