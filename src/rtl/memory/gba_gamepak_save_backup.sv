@@ -10,6 +10,10 @@
 // advancing CODE-bk.idx; a later index_only request makes the deferred
 // advance, so a session that never writes the cart reuses its slot. A
 // request dropped part-way stops once the APF command in flight completes.
+// APF does not create missing folders, yet answers 1 ("created") for a file in
+// one and creates nothing (seen on hardware). With a ring, the index is opened
+// again without the create flag; if it is not there, every file of the session
+// goes to /Assets/gba/common/ instead, which exists because the BIOS is in it.
 module gba_gamepak_save_backup #(
     parameter bit VARIABLE_PROFILE=0,
     parameter bit USE_TIMEOUT_TICK=0,
@@ -42,7 +46,7 @@ module gba_gamepak_save_backup #(
 );
     localparam [31:0] PARAM_BASE=32'h13000000, DATA_BASE=32'h14000000;
     localparam IDLE=0, PROBE=1, CREATE=2, WRITE_FILE=3, REOPEN=4, VERIFY_FILE=5, OK=6, FAILED=7,
-               FILL_CHUNK=8, IDX_OPEN=9, IDX_READ=10, IDX_REOPEN=11, IDX_WRITE=12;
+               FILL_CHUNK=8, IDX_OPEN=9, IDX_READ=10, IDX_REOPEN=11, IDX_WRITE=12, IDX_CHECK=13;
     localparam bit RING=RING_SLOTS>0;
     localparam [7:0] SLOT_MASK=RING ? 8'(RING_SLOTS-1) : 8'hff;
     localparam integer VERIFIED_BITS=STREAMING ? $clog2(CHUNK_BYTES/4+1) : 15;
@@ -54,6 +58,7 @@ module gba_gamepak_save_backup #(
     reg submitted=0,saw_clear=0;
     // A verified deferred slot whose index advance is still owed.
     reg index_due=0;
+    reg elsewhere=0; // the backup folder is missing: use the second one
     // The shared 20-bit host divider gives the same timeout in 8 bits.
     reg [(USE_TIMEOUT_TICK ? 8 : 28)-1:0] elapsed=0;
     reg [VERIFIED_BITS-1:0] verified_words=0;
@@ -62,10 +67,13 @@ module gba_gamepak_save_backup #(
     reg [31:0] parameter_word=0;
     reg parameter_selected=0;
     wire [5:0] word_index=bridge_addr[7:2];
+    // The second folder's name is one word shorter; both leave the game code
+    // in the same byte lanes.
+    wire [5:0] name_index=word_index+6'(RING && elsewhere && !bridge_addr[8] && word_index>=4);
     wire read_parameters=bridge_addr[31:24]==PARAM_BASE[31:24];
     wire read_data=bridge_addr[31:16]==DATA_BASE[31:16];
     wire verify_word=phase==VERIFY_FILE && submitted && read_data && bridge_wr;
-    wire index_phase=RING && (phase==IDX_OPEN || phase==IDX_READ || phase==IDX_REOPEN || phase==IDX_WRITE);
+    wire index_phase=RING && (phase==IDX_OPEN || phase==IDX_CHECK || phase==IDX_READ || phase==IDX_REOPEN || phase==IDX_WRITE);
     wire [7:0] next_slot=(serial+1'b1) & SLOT_MASK;
     wire [14:0] word_count=VARIABLE_PROFILE && half_capacity ? 15'd8192 : 15'd16384;
     wire [17:0] archive_bytes=STREAMING ? stream_capacity : {1'b0,word_count,2'b00};
@@ -88,7 +96,7 @@ module gba_gamepak_save_backup #(
     // An abandoned request issues no further command.
     wire issue=enable && !submitted && (request || !DEFER_INDEX);
     assign command_open=issue && (phase==PROBE || phase==CREATE || phase==REOPEN ||
-        (RING && (phase==IDX_OPEN || phase==IDX_REOPEN)));
+        (RING && (phase==IDX_OPEN || phase==IDX_CHECK || phase==IDX_REOPEN)));
     assign command_write=issue && (phase==WRITE_FILE || (RING && phase==IDX_WRITE));
     assign command_read=issue && (phase==VERIFY_FILE || (RING && phase==IDX_READ));
     assign transfer_address=DATA_BASE;
@@ -104,15 +112,16 @@ module gba_gamepak_save_backup #(
     always @(posedge clk)begin
         if(bridge_rd && (read_parameters || read_data))parameter_selected<=read_parameters;
         if(bridge_rd && read_parameters)begin
-            // /Saves/gba/BitBird.GBA/CODE-xx.sav (or CODE-bk.idx), zero-
+            // /Saves/gba/BitBird.GBA/CODE-xx.sav (or CODE-bk.idx), or the same
+            // in /Assets/gba/common/, zero-
             // terminated. Only CREATE and IDX_OPEN ask APF to create a file.
-            case({bridge_addr[8],word_index})
-                7'd0:parameter_word<=32'h2f536176;
-                7'd1:parameter_word<=32'h65732f67;
-                7'd2:parameter_word<=32'h62612f42;
-                7'd3:parameter_word<=32'h69744269;
+            case({bridge_addr[8],name_index})
+                7'd0:parameter_word<=RING && elsewhere ? 32'h2f417373 : 32'h2f536176;
+                7'd1:parameter_word<=RING && elsewhere ? 32'h6574732f : 32'h65732f67;
+                7'd2:parameter_word<=RING && elsewhere ? 32'h6762612f : 32'h62612f42;
+                7'd3:parameter_word<=RING && elsewhere ? 32'h636f6d6d : 32'h69744269;
                 7'd4:parameter_word<=32'h72642e47;
-                7'd5:parameter_word<={24'h42412f,save_name[31:24]};
+                7'd5:parameter_word<={RING && elsewhere ? 24'h6f6e2f : 24'h42412f,save_name[31:24]};
                 7'd6:parameter_word<={save_name[23:0],8'h2d};
                 7'd7:parameter_word<=index_phase ? 32'h626b2e69 : fallback ? 32'h756e7361 :
                     {hex_digit(serial[7:4]),hex_digit(serial[3:0]),16'h2e73};
@@ -134,7 +143,7 @@ module gba_gamepak_save_backup #(
         if(verify_pending && expected!=backup_rdata)verify_bad<=1;
         if(RING && phase==IDX_READ && submitted && read_data && bridge_wr && bridge_addr[15:2]==0)
             serial<=bridge_wdata[31:24] & SLOT_MASK;
-        if(!enable)begin phase<=IDLE;serial<=0;submitted<=0;index_due<=0;end
+        if(!enable)begin phase<=IDLE;serial<=0;submitted<=0;index_due<=0;elsewhere<=0;end
         else if(phase==IDLE)begin
             if(request && DEFER_INDEX && RING && index_only)
                 // Keep serial: the owed advance follows the verified slot.
@@ -167,7 +176,10 @@ module gba_gamepak_save_backup #(
                     // A ring slot may already exist (0) or be new (1).
                     CREATE:phase<=command_error==1 || ((RING || fallback) && command_error==0) ?
                         (STREAMING ? FILL_CHUNK : WRITE_FILE) : FAILED;
-                    IDX_OPEN:phase<=command_error<=1 ? IDX_READ : FAILED;
+                    IDX_OPEN,IDX_CHECK:if(command_error==0 || (phase==IDX_OPEN && command_error==1))
+                            phase<=phase==IDX_OPEN ? IDX_CHECK : IDX_READ;
+                        else if(!elsewhere)begin elsewhere<=1;phase<=IDX_OPEN;end
+                        else phase<=FAILED;
                     IDX_READ:phase<=command_error==0 ? CREATE : FAILED;
                     // The backup is verified: a failed index update only
                     // means the next session reuses this slot.
@@ -181,7 +193,12 @@ module gba_gamepak_save_backup #(
                         else begin file_offset<=chunk_end[16:0];phase<=FILL_CHUNK;end
                     // Reopen the completed file without create or resize flags.
                     // Pocket firmware can leave the explicit flush unacknowledged.
-                    REOPEN:if(command_error!=0)phase<=FAILED;
+                    REOPEN:if(command_error!=0)begin
+                            // CODE-unsaved.sav without an index before it
+                            if(RING && fallback && !elsewhere)begin
+                                elsewhere<=1;file_offset<=0;phase<=CREATE;
+                            end else phase<=FAILED;
+                        end
                         else if(STREAMING)begin file_offset<=0;verifying<=1;phase<=FILL_CHUNK;end
                         else phase<=VERIFY_FILE;
                     VERIFY_FILE:if(command_error!=0 || verified_words!=verify_count || verify_bad)phase<=FAILED;
