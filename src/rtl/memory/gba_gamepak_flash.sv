@@ -5,10 +5,17 @@
 // banks. Before an access to a large chip in a different bank, the engine
 // issues the bank command (AA@5555, 55@2AAA, B0@5555, bank@0000). The bank is
 // re-established at the start of every enabled pass. Small chips never see it.
+//
+// IDENTIFY follows the game library (FLASH1M_V103 ReadFlashId): it waits
+// ID_DELAY_CYCLES after entering ID mode before reading the ID, leaves with
+// F0 written twice, and waits again. A Sanyo LE26FV10N1TS read sooner can
+// return a wrong ID, and the save was then treated as an unsupported chip.
 module gba_gamepak_flash #(
     parameter integer GUARD_CYCLES=20,
     parameter integer ACCESS_CYCLES=20,
     parameter integer POLL_LIMIT=1048575,
+    // The library's 20,000-iteration delay, about 10 ms; 74.25 MHz clocks.
+    parameter integer ID_DELAY_CYCLES=742500,
     parameter bit LATCH_REQUEST=1,
     parameter bit LINEAR_SAVE=0,
     parameter bit BANKED=0,
@@ -30,7 +37,8 @@ module gba_gamepak_flash #(
     output wire address_drive,data_drive,cs2_n,rd_n,wr_n
 );
     localparam READ=0, IDENTIFY=1, PROGRAM=2, ERASE=3;
-    localparam IDLE=0, DECODE=1, SETUP=2, ACCESS=3, HOLD=4, RELEASE=5, RESULT=6;
+    localparam IDLE=0, DECODE=1, SETUP=2, ACCESS=3, HOLD=4, RELEASE=5, RESULT=6, PAUSE=7;
+    initial if(ID_DELAY_CYCLES>POLL_LIMIT)$error("ID delay exceeds the poll counter");
     localparam integer MAX_WAIT=GUARD_CYCLES>ACCESS_CYCLES ? GUARD_CYCLES : ACCESS_CYCLES;
     reg [2:0] phase=IDLE;
     reg [$clog2(MAX_WAIT+1)-1:0] ticks;
@@ -47,6 +55,7 @@ module gba_gamepak_flash #(
     wire [7:0] job_data=LATCH_REQUEST ? held_data : write_data;
     wire linear=LINEAR_SAVE && linear_save;
     reg writing=0,compare_poll;
+    reg exit_again=0,pause_done=0;
     reg bus_active=0,read_strobe=0,write_strobe=0;
     reg previous_toggle;
     reg [7:0] manufacturer;
@@ -66,7 +75,7 @@ module gba_gamepak_flash #(
         else case(phase)
             IDLE:if(request)begin
                 job<=operation;held_address<=address;held_data<=write_data;
-                step<=0;polls<=0;compare_poll<=0;error<=0;phase<=DECODE;
+                step<=0;polls<=0;compare_poll<=0;error<=0;exit_again<=0;phase<=DECODE;
                 banking<=BANKED && large_chip && (!bank_known || bank!=(BANKED && address[ADDRESS_BITS-1]));
             end
             DECODE:begin
@@ -137,7 +146,13 @@ module gba_gamepak_flash #(
                     step<=step+1'b1;
                     if(step==3)manufacturer<=sample;
                     if(step==4)chip_id<={sample,manufacturer};
-                    if(step==7)begin phase<=IDLE;done<=1;end
+                    // Wait in ID mode before the ID is read.
+                    if(step==2)begin polls<=0;pause_done<=0;phase<=PAUSE;end
+                    // Leave with F0 twice, then wait before the next command.
+                    if(step==7)begin
+                        step<=7;exit_again<=1;
+                        if(exit_again)begin polls<=0;pause_done<=1;phase<=PAUSE;end
+                    end
                 end else if(writing)step<=step+1'b1;
                 else if(compare_poll && previous_toggle==sample[6] &&
                     (job==ERASE ? sample==8'hff : sample==job_data))begin
@@ -148,6 +163,9 @@ module gba_gamepak_flash #(
                     polls<=polls+1'b1;previous_toggle<=sample[6];compare_poll<=1;
                 end
             end
+            PAUSE:if(polls!=ID_DELAY_CYCLES)polls<=polls+1'b1;
+                else if(pause_done)begin phase<=IDLE;done<=1;end
+                else phase<=DECODE;
             default:phase<=IDLE;
         endcase
     end
