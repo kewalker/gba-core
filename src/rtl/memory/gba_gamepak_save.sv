@@ -354,7 +354,11 @@ endmodule
 // or failed restore therefore never reaches the cartridge.
 // A failed write keeps the change unsaved. It is retried after the next
 // game write, and once more before a quit or reset, so a persistently
-// failing cartridge cannot hold the Pocket's quit indefinitely.
+// failing cartridge cannot hold the Pocket's quit indefinitely. While the last
+// write has failed, a quit does not try again: the failure already
+// went to the CODE-unsaved.sav file, which needs APF commands that the
+// Pocket does not answer while it waits to reset, so the retry held the quit
+// until the Pocket gave up with a framework error.
 module gba_gamepak_save_scheduler #(
     parameter integer QUIET_TICKS=8
 )(
@@ -369,10 +373,10 @@ module gba_gamepak_save_scheduler #(
     localparam [3:0] READY=0, SAVING=6, WORKING_COPY=7, UNAVAILABLE=8, QUEUED=10;
     localparam [2:0] SUCCESS=1;
     reg [TICK_BITS-1:0] quiet=0;
-    reg dirty=0,active=0,finished=0,failed=0,reset_tried=0;
+    reg dirty=0,active=0,finished=0,failed=0,reset_tried=0,gave_up=0;
     wire unsaved=!restored && (dirty || guest_write);
     wire settled=!failed && !guest_write && quiet==QUIET_TICKS;
-    wire flush=reset_pending && !reset_tried;
+    wire flush=reset_pending && !reset_tried && !gave_up;
     wire eligible=enable && ready && !restore_write && unsaved;
     assign start=eligible && !busy && !active && (settled || flush);
     assign pending=enable && (active || unsaved);
@@ -383,7 +387,7 @@ module gba_gamepak_save_scheduler #(
 
     always @(posedge clk)begin
         if(!enable)begin
-            dirty<=0;active<=0;restored<=0;finished<=0;failed<=0;quiet<=0;
+            dirty<=0;active<=0;restored<=0;finished<=0;failed<=0;quiet<=0;gave_up<=0;
         end else if(restore_write)begin
             restored<=1;dirty<=0;finished<=0;failed<=0;quiet<=0;
         end else if(restored)begin
@@ -396,8 +400,8 @@ module gba_gamepak_save_scheduler #(
         end else if(active)begin
             if(!busy)begin
                 active<=0;finished<=1;
-                if(result==SUCCESS)begin dirty<=0;failed<=0;end
-                else failed<=1;
+                if(result==SUCCESS)begin dirty<=0;failed<=0;gave_up<=0;end
+                else begin failed<=1;gave_up<=1;end
             end
         end else if(guest_write)begin
             dirty<=1;failed<=0;quiet<=0;
