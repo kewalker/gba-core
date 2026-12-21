@@ -1,4 +1,4 @@
-BitBird GBA 0.5.2
+BitBird GBA 0.5.3
 
 Play ROMs from the SD card, or insert
 a cartridge and choose Play Cartridge.

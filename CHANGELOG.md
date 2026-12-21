@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.3 — 2026-12-21
+
+- **Cartridge saves**: fixed saves never reaching some 128 KiB Flash
+  cartridges, seen with Pokémon Ruby. The core read the save chip's ID faster
+  than the game does, took it for an unsupported chip and saved to
+  `<CODE>-unsaved.sav` on the SD card instead. It now reads the ID with the
+  game's own timing.
+- **Quitting after a failed cartridge write**: no longer ends with a framework
+  error. A cartridge the core cannot write is not retried when you quit; its
+  save is already in `<CODE>-unsaved.sav`.
+
+If a cartridge game's recent progress is missing, check
+`Saves/gba/BitBird.GBA/` for `<CODE>-unsaved.sav`: it holds the last session
+the core could not write to the cartridge.
+
+Saves, settings and sidecars from 0.5.2 carry over unchanged.
+
 ## 0.5.2 — 2026-12-19
 
 - **Cartridge saves**: fixed saves failing, with an error on quit, when the SD

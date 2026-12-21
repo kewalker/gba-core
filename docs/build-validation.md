@@ -1,3 +1,27 @@
+# 0.5.3 full-feature rebuild
+
+Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with
+fitter seed 23. Minimum setup slack was +0.243 ns and minimum hold slack was
++0.009 ns, using 18,195 ALMs. All 27 physical audits passed. The bitstream is
+the hardware-tested development candidate. See the
+[0.5.3 build receipt](build-validation-0.5.3-receipt.json).
+
+Source changes from 0.5.2, in the cartridge save engine only: the Flash ID
+is read as the game library reads it (a wait of about 10 ms in ID mode, then
+F0 twice and another wait), and a quit no longer retries a cartridge write
+that has failed. Seed 5 missed setup by 0.001 ns with these changes.
+
+Simulation: 77 cartridge benches passed, as on 0.5.2. The save bench gained
+a model 128 KiB chip whose ID reads wrong until the wait has passed, as
+suspected of Ruby's Sanyo LE26FV10N1TS; 0.5.2's engine refuses it as an
+unsupported chip. A new scheduler bench quits after
+repeated failed writes; 0.5.2's scheduler holds that quit.
+
+On Pocket, a Pokémon Ruby cartridge whose saves had gone to
+`AXVE-unsaved.sav` and whose quit after a save ended with a framework error
+saved, quit at once without an error, and showed the new save in the
+Pocket's own cartridge mode.
+
 # 0.5.2 full-feature rebuild
 
 Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with
