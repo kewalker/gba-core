@@ -473,7 +473,7 @@
     },
     {
       "path": "src/rtl/ppu/gba_ppu.sv",
-      "sha256": "58c56dc25eaa3299a440125b330346e7dc596012f0176bc7c6fa29e243a8339f",
+      "sha256": "c533cd7ebbf902b721fec763f163bb381c3159b1ec6d66c36f035c5af7223036",
       "kind": "qualified-source"
     },
     {

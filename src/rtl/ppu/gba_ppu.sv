@@ -124,6 +124,11 @@ module gba_ppu #(
     wire [15:0] render_bg0cnt=render_control[63:48],render_bg1cnt=render_control[47:32];
     wire [15:0] render_bg2cnt=render_control[31:16],render_bg3cnt=render_control[15:0];
     wire [2:0] render_mode=render_dispcnt[2:0];
+    // Each cache's enable, registered once more so its path starts at a flop.
+    logic [3:0] render_bg_enabled=0;
+    always_ff @(posedge render_clk)
+        render_bg_enabled<={render_mode==0 && render_dispcnt[11],render_mode==0 && render_dispcnt[10],
+            render_mode<=1 && render_dispcnt[9],render_mode<=1 && render_dispcnt[8]};
 `ifdef GBK_SAVESTATE
     wire render_cache_reset=render_domain_reset || state_render_invalidate===1'b1;
 `else
@@ -335,29 +340,29 @@ module gba_ppu #(
         end
         gba_text_row_cache #(.FRAME_LINES(TOTAL_H),.COHERENT_CONTROL(NATIVE_TIMING)) bg0(.clk(render_clk),
             .reset(render_cache_reset),
-            .enabled(render_mode<=1 && render_dispcnt[8]),.x(render_bg0cnt[6] ? mosaic_x[8:0] : x),.y(render_bg0cnt[6] ? mosaic_y : cache_y),
-            .control_x(render_bg0cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(render_bg0cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
+            .enabled(render_bg_enabled[0]),.x(bg0cnt[6] ? mosaic_x[8:0] : x),.y(bg0cnt[6] ? mosaic_y : cache_y),
+            .control_x(bg0cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(bg0cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
             .control_blank(control_coordinates[19]),
             .cnt(render_bg0cnt),.hofs(bg0hofs),.vofs(bg0vofs),.map_addr(bg_map_read_addr),.tile_addr(bg_tile_read_addr),
             .map_data(bg_map_read_data),.tile_data(bg_tile_read_data),.palette_index(cached_palette0));
         gba_text_row_cache #(.FRAME_LINES(TOTAL_H),.COHERENT_CONTROL(NATIVE_TIMING)) bg1(.clk(render_clk),
             .reset(render_cache_reset),
-            .enabled(render_mode<=1 && render_dispcnt[9]),.x(render_bg1cnt[6] ? mosaic_x[8:0] : x),.y(render_bg1cnt[6] ? mosaic_y : cache_y),
-            .control_x(render_bg1cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(render_bg1cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
+            .enabled(render_bg_enabled[1]),.x(bg1cnt[6] ? mosaic_x[8:0] : x),.y(bg1cnt[6] ? mosaic_y : cache_y),
+            .control_x(bg1cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(bg1cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
             .control_blank(control_coordinates[19]),
             .cnt(render_bg1cnt),.hofs(bg1hofs),.vofs(bg1vofs),.map_addr(bg1_map_read_addr),.tile_addr(bg1_tile_read_addr),
             .map_data(bg1_map_read_data),.tile_data(bg1_tile_read_data),.palette_index(cached_palette1));
         gba_text_row_cache #(.FRAME_LINES(TOTAL_H),.COHERENT_CONTROL(NATIVE_TIMING)) bg2(.clk(render_clk),
             .reset(render_cache_reset),
-            .enabled(render_mode==0 && render_dispcnt[10]),.x(render_bg2cnt[6] ? mosaic_x[8:0] : x),.y(render_bg2cnt[6] ? mosaic_y : cache_y),
-            .control_x(render_bg2cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(render_bg2cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
+            .enabled(render_bg_enabled[2]),.x(bg2cnt[6] ? mosaic_x[8:0] : x),.y(bg2cnt[6] ? mosaic_y : cache_y),
+            .control_x(bg2cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(bg2cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
             .control_blank(control_coordinates[19]),
             .cnt(render_bg2cnt),.hofs(bg2hofs),.vofs(bg2vofs),.map_addr(cached_map2),.tile_addr(cached_tile2),
             .map_data(bg2_map_read_data),.tile_data(bg2_tile_read_data),.palette_index(cached_palette2));
         gba_text_row_cache #(.FRAME_LINES(TOTAL_H),.COHERENT_CONTROL(NATIVE_TIMING)) bg3(.clk(render_clk),
             .reset(render_cache_reset),
-            .enabled(render_mode==0 && render_dispcnt[11]),.x(render_bg3cnt[6] ? mosaic_x[8:0] : x),.y(render_bg3cnt[6] ? mosaic_y : cache_y),
-            .control_x(render_bg3cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(render_bg3cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
+            .enabled(render_bg_enabled[3]),.x(bg3cnt[6] ? mosaic_x[8:0] : x),.y(bg3cnt[6] ? mosaic_y : cache_y),
+            .control_x(bg3cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(bg3cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
             .control_blank(control_coordinates[19]),
             .cnt(render_bg3cnt),.hofs(bg3hofs),.vofs(bg3vofs),.map_addr(cached_map3),.tile_addr(cached_tile3),
             .map_data(bg3_map_read_data),.tile_data(bg3_tile_read_data),.palette_index(cached_palette3));
