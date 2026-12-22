@@ -1141,9 +1141,6 @@ assign {cart_save_pins,cart_save_high,cart_save_ad,cart_save_cs1,cart_save_cs2,c
 // is checked and accepted and before the save import takes the pins. It only
 // reads. The emulated clock takes that time when the game is released, after
 // the playtime file; without a working clock it keeps its usual source.
-wire cart_clock_request,cart_clock_write,cart_clock_ready,cart_clock_response,cart_clock_consume;
-wire [26:0] cart_clock_address;
-wire [31:0] cart_clock_wdata,cart_clock_rdata;
 wire [23:0] cart_clock_pins;
 wire cart_clock_ad,cart_clock_high,cart_clock_cs1,cart_clock_cs2,cart_clock_rd,cart_clock_wr;
 wire cart_clock_go=cart_boot_drained && !cart_boot_passed && !cart_boot_failed && pstate_identity_ready &&
@@ -1161,17 +1158,10 @@ always @(posedge clk_74a) begin
 end
 gba_gamepak_clock_read cart_clock(.clk(clk_74a),.reset(!cart_trial_enable),.start(cart_clock_go && cart_clock_present),
     .busy(cart_clock_busy),.done(cart_clock_done),.valid(cart_clock_valid),
-    .calendar(cart_clock_calendar),.control(cart_clock_control),
-    .bus_request(cart_clock_request),.bus_write(cart_clock_write),.bus_address(cart_clock_address),
-    .bus_wdata(cart_clock_wdata),.bus_ready(cart_clock_ready),.bus_response(cart_clock_response),
-    .bus_consume(cart_clock_consume),.bus_rdata(cart_clock_rdata));
-gba_gamepak_native_bus cart_clock_bus(.clk(clk_74a),.enable(cart_trial_enable && cart_clock_busy),.write_allowed(1'b1),
-    .request(cart_clock_request),.write(cart_clock_write),.response_ready(cart_clock_consume),
-    .address(cart_clock_address),.size(2'd1),.wdata(cart_clock_wdata),.ready(cart_clock_ready),
-    .response(cart_clock_response),.error(),.rdata(cart_clock_rdata),
-    .ad_in({cart_tran_bank2,cart_tran_bank3}),.high_in(cart_tran_bank1),.pins(cart_clock_pins),
-    .ad_drive(cart_clock_ad),.high_drive(cart_clock_high),.cs1_n(cart_clock_cs1),.cs2_n(cart_clock_cs2),
-    .rd_n(cart_clock_rd),.wr_n(cart_clock_wr));
+    .calendar(cart_clock_calendar),.control(cart_clock_control),.pins(cart_clock_pins),
+    .ad_drive(cart_clock_ad),.high_drive(cart_clock_high),.cs1_n(cart_clock_cs1),.rd_n(cart_clock_rd),
+    .wr_n(cart_clock_wr),.ad_in({cart_tran_bank2,cart_tran_bank3}));
+assign cart_clock_cs2=1'b1;
 wire cart_clock_owns=!cart_boot_passed && cart_clock_busy;
 `else
 wire cart_clock_owns=1'b0;
