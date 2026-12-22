@@ -235,9 +235,9 @@ module gba_memory_map #(
     // physical RAM/I/O port decodes below.
     logic dma_ready_signal;
     wire oam_dma_access=dma_active && dma_req && dma_ready_signal && dma_addr[31:24]==8'h07;
-    wire [7:0] oam_cpu_addr=oam_dma_access ? dma_addr[9:2] :
+    wire [7:0] oam_cpu_addr=dma_active && dma_req && dma_addr[31:24]==8'h07 ? dma_addr[9:2] :
         read_state!=0 && pending_addr[31:24]==8'h07 ? pending_addr[9:2] : addr[9:2];
-    wire oam_cpu_write=oam_dma_access ? dma_write : req && write && hit_oam && !dma_active;
+    wire oam_cpu_write=oam_dma_access ? dma_write : req && write && hit_oam && !dma_active && size!=2'b00; // bytes are ignored
     wire [31:0] oam_cpu_wdata=oam_dma_access ? align_store_data(dma_wdata,dma_size,dma_addr[1:0]) : align_store_data(wdata,size,addr[1:0]);
     wire [3:0] oam_cpu_byteena=oam_dma_access ?
         (dma_size==0 ? 4'b0001<<dma_addr[1:0] : dma_size==1 ? 4'b0011<<{dma_addr[1],1'b0} : 4'b1111) :
@@ -1163,6 +1163,13 @@ module gba_memory_map #(
             endcase
         end
     endfunction
+    // Palette and VRAM are 16 bits wide: a CPU byte store there writes the
+    // byte to both halves of its halfword, except in sprite VRAM, where it
+    // is ignored (from 0x14000 in the bitmap modes, 0x10000 otherwise).
+    wire [31:0] video_store_data = size==2'b00 ? {4{wdata[7:0]}} : align_store_data(wdata,size,addr[1:0]);
+    wire [3:0] video_store_byteena = size[1] ? 4'b1111 : addr[1] ? 4'b1100 : 4'b0011;
+    wire video_byte_ignored = size==2'b00 && addr[16] &&
+        (addr[15] || addr[14] || ppu_dispcnt[2:0]<3'd3);
 
     // 0=idle, 1=internal RAM read, 2=cartridge read, 3=data ready,
     // 4=external EWRAM read, 5/6=registered internal RAM read.
@@ -1255,22 +1262,23 @@ module gba_memory_map #(
     assign ppu_vram_addr = {addr[16:2], addr[1]};
     assign ppu_vram_wdata = addr[1] ? wdata[31:16] : wdata[15:0];
     assign render_cpu_write = RENDER_SCHEDULER &&
-        ((!dma_active && req && write && hit_vram) ||
+        ((!dma_active && req && write && hit_vram && !video_byte_ignored) ||
          (dma_active && dma_req && dma_write && dma_ready_signal && dma_addr[31:24] == 8'h06));
     // A stalled CPU request can remain asserted throughout DMA. It must
     // never write the address selected for a DMA read (or a pending read).
-    assign render_cpu_addr = (dma_active && dma_req && dma_addr[31:24] == 8'h06)
+    wire [14:0] render_cpu_word = (dma_active && dma_req && dma_addr[31:24] == 8'h06)
         ? dma_addr[16:2] :
         ((RENDER_SCHEDULER && (read_state == 3'd5 || read_state == 3'd6) &&
           pending_addr[31:24] == 8'h06) ? pending_addr[16:2] : addr[16:2]);
+    // The last 32 KiB of each 128 KiB repeats the sprite area before it.
+    assign render_cpu_addr = {render_cpu_word[14],render_cpu_word[13] && !render_cpu_word[14],render_cpu_word[12:0]};
     assign render_cpu_wdata = (dma_active && dma_req && dma_write && dma_addr[31:24] == 8'h06)
         ? align_store_data(dma_wdata, dma_size, dma_addr[1:0])
-        : align_store_data(wdata, size, addr[1:0]);
+        : video_store_data;
     assign render_cpu_byteena = (dma_active && dma_req && dma_write && dma_addr[31:24] == 8'h06)
         ? ((dma_size == 2'b00) ? (4'b0001 << dma_addr[1:0]) :
            (dma_size == 2'b01) ? (dma_addr[1] ? 4'b1100 : 4'b0011) : 4'b1111)
-        : ((size == 2'b00) ? (4'b0001 << addr[1:0]) :
-           (size == 2'b01) ? (addr[1] ? 4'b1100 : 4'b0011) : 4'b1111);
+        : video_store_byteena;
 `ifdef GBK_POCKET
     assign iwram_ram_addr = (dma_req && dma_addr[31:24] == 8'h03)
         ? dma_addr[14:2]
@@ -1315,12 +1323,11 @@ module gba_memory_map #(
         : (read_state == 4'd7 || read_state == 4'd8) ? pending_addr[9:2] : addr[9:2];
     assign pal_ram_wdata = dma_active
         ? align_store_data(dma_wdata, dma_size, dma_addr[1:0])
-        : align_store_data(wdata, size, addr[1:0]);
+        : video_store_data;
     assign pal_ram_byteena = dma_active
         ? ((dma_size == 2'b00) ? (4'b0001 << dma_addr[1:0]) :
            (dma_size == 2'b01) ? (dma_addr[1] ? 4'b1100 : 4'b0011) : 4'b1111)
-        : ((size == 2'b00) ? (4'b0001 << addr[1:0]) :
-           (size == 2'b01) ? (addr[1] ? 4'b1100 : 4'b0011) : 4'b1111);
+        : video_store_byteena;
     assign pal_ram_write = dma_active
         ? (dma_req && dma_write && dma_ready_signal && dma_addr[31:24] == 8'h05)
         : (req && write && hit_pal);
@@ -1532,7 +1539,7 @@ module gba_memory_map #(
     wire dma_word_eligible = dma_addr[31:24]==8'h03 ||
         (RENDER_SCHEDULER && dma_addr[31:24]==8'h06);
     wire [15:0] dma_word_address = dma_addr[31:24]==8'h03 ?
-        {3'b000,dma_addr[14:2]} : {1'b1,dma_addr[16:2]};
+        {3'b000,dma_addr[14:2]} : {1'b1,dma_addr[16],dma_addr[15] && !dma_addr[16],dma_addr[14:2]};
     wire dma_word_hit = !reset && dma_active && dma_word_valid &&
         dma_req && !dma_write && dma_word_eligible && dma_word_address==dma_word_tag;
     always_ff @(posedge clk) begin
