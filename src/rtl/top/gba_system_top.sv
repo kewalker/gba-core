@@ -64,6 +64,10 @@ module gba_system_top #(
     input wire rtc_host_toggle,rtc_host_valid,
     input wire [31:0] rtc_host_date,rtc_host_time,
     input wire [31:0] rtc_host_epoch,
+    input wire cart_clock_toggle,
+    // The loaded ROM uses the S-3511 clock (Sii RTC library signature).
+    output wire cart_clock_present,
+    input wire [63:0] cart_clock_time,
     input wire rtc_persistence_request,
     input wire [1:0] rtc_persistence_operation,
     input wire [97:0] rtc_persistence_payload,
@@ -455,6 +459,7 @@ module gba_system_top #(
         .load_wdata(cart_load_wdata),.save_sram,.save_eeprom,.save_flash512);
 `endif
     wire cart_rtc;
+    assign cart_clock_present=cart_rtc;
     gba_rtc_signature rtc_signature(.clk(cart_load_clk),.reset(cart_load_reset),
         .load_write(cart_load_write),.load_addr(cart_load_addr),.load_wdata(cart_load_wdata),.enabled(cart_rtc));
 
@@ -485,7 +490,7 @@ module gba_system_top #(
 `endif
         .raw_stopped,.stop_resync_pause,.display_position(guest_display_position),.debug_cycle_profile,.debug_stall_profile,
         .cart_rtc,.rtc_host_toggle,.rtc_host_valid,.rtc_host_date,.rtc_host_time,
-        .rtc_host_epoch,.rtc_persistence_request,.rtc_persistence_operation,
+        .rtc_host_epoch,.cart_clock_toggle,.cart_clock_time,.rtc_persistence_request,.rtc_persistence_operation,
         .rtc_persistence_payload,.rtc_persistence_acknowledge,.rtc_persistence_reply,
         .link_pins_in,.link_pins_out,.link_pins_dir,
 `ifdef GBK_FAST_FORWARD

@@ -43,6 +43,8 @@ module gba_memory_map #(
     input wire cart_rtc,rtc_host_toggle,rtc_host_valid,
     input wire [31:0] rtc_host_date,rtc_host_time,
     input wire [31:0] rtc_host_epoch,
+    input wire cart_clock_toggle,
+    input wire [63:0] cart_clock_time,
     input wire rtc_persistence_request,
     input wire [1:0] rtc_persistence_operation,
     input wire [97:0] rtc_persistence_payload,
@@ -679,7 +681,7 @@ module gba_memory_map #(
 `endif
         .clk,.reset,.host_toggle(rtc_host_toggle),.host_valid(rtc_host_valid),
         .host_date_bcd(rtc_host_date),.host_time_bcd(rtc_host_time),
-        .host_epoch(rtc_host_epoch),.persistence_request(rtc_persistence_request),
+        .host_epoch(rtc_host_epoch),.cart_toggle(cart_clock_toggle),.cart_time(cart_clock_time),.persistence_request(rtc_persistence_request),
         .persistence_operation(rtc_persistence_operation),.persistence_payload(rtc_persistence_payload),
         .persistence_acknowledge(rtc_persistence_acknowledge),.persistence_reply(rtc_persistence_reply),
         .bus_write(gpio_write_q),.addr(gpio_write_q ? gpio_addr_q : pending_addr),

@@ -13,6 +13,10 @@ module gba_cartridge_rtc #(parameter integer CLOCK_HZ=61440000, parameter RTC_PE
     input wire host_toggle,host_valid,
     input wire [31:0] host_date_bcd,host_time_bcd,
     input wire [31:0] host_epoch,
+    // A Play Cartridge game's own clock (gba_gamepak_clock_read): {status,
+    // calendar}, held steady around each change of the toggle.
+    input wire cart_toggle,
+    input wire [63:0] cart_time,
     input wire persistence_request,
     input wire [1:0] persistence_operation,
     input wire [97:0] persistence_payload,
@@ -113,7 +117,12 @@ module gba_cartridge_rtc #(parameter integer CLOCK_HZ=61440000, parameter RTC_PE
         assign persistence_seed=0;assign persistence_adjust=0;assign persistence_day=0;assign persistence_busy=0;
         assign persistence_field=0;assign persistence_value=0;
     end endgenerate
+    (* altera_attribute="-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] cart_sync=0;
+    reg cart_seen=0,cart_event=0;
     always @(posedge clk)begin
+        cart_sync<={cart_sync[0],cart_toggle===1'b1};
+        cart_event<=cart_sync[1]!=cart_seen;
+        cart_seen<=cart_sync[1];
         host_sync<={host_sync[0],host_toggle===1'b1};
         host_event<=0;
         if(host_sync[1]!=host_seen) begin
@@ -122,7 +131,10 @@ module gba_cartridge_rtc #(parameter integer CLOCK_HZ=61440000, parameter RTC_PE
         end
     end
     always @(posedge clk) begin
-        if(persistence_seed)begin
+        if(cart_event)begin
+            {second,minute,hour,weekday,day,month,year}<={cart_time[55:32],cart_time[26:24],cart_time[23:0]};
+            subsecond<=0;clock_valid<=1;
+        end else if(persistence_seed)begin
             {second,minute,hour,weekday,day,month,year}<=
                 {persistence_payload[55:32],persistence_payload[26:24],persistence_payload[23:0]};
             subsecond<=0;clock_valid<=0;
@@ -285,6 +297,7 @@ module gba_cartridge_rtc #(parameter integer CLOCK_HZ=61440000, parameter RTC_PE
             end
         end
         if(restore)control<=restored_control;
+        if(cart_event)control<=cart_time[63:56];
     end
 endmodule
 

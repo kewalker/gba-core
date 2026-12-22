@@ -49,6 +49,8 @@ module gba_bus #(
     input wire cart_rtc,rtc_host_toggle,rtc_host_valid,
     input wire [31:0] rtc_host_date,rtc_host_time,
     input wire [31:0] rtc_host_epoch,
+    input wire cart_clock_toggle,
+    input wire [63:0] cart_clock_time,
     input wire rtc_persistence_request,
     input wire [1:0] rtc_persistence_operation,
     input wire [97:0] rtc_persistence_payload,
@@ -461,7 +463,7 @@ module gba_bus #(
 `endif
         .clk, .reset, .render_clk,.stopped(guest_stopped),.display_position,.postflg(cpu_postflg),.stop_wake,.cpu_bus_lock,
         .cart_rtc,.rtc_host_toggle,.rtc_host_valid,.rtc_host_date,.rtc_host_time,
-        .rtc_host_epoch,.rtc_persistence_request,.rtc_persistence_operation,
+        .rtc_host_epoch,.cart_clock_toggle,.cart_clock_time,.rtc_persistence_request,.rtc_persistence_operation,
         .rtc_persistence_payload,.rtc_persistence_acknowledge,.rtc_persistence_reply,
         .link_pins_in,.link_pins_out,.link_pins_dir,
         .gba_tick,.io_tick_hold,.dma_timing_allow(dma_allow),.dma_timing_active,.dma_timing_access,.dma_timing_write,

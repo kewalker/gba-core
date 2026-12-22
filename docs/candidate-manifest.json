@@ -23,7 +23,7 @@
     },
     {
       "path": "src/fpga/ap_core.qsf",
-      "sha256": "3fc872c033c53df3296b37b55f2c6a5a1a40a343ea52715cd20bcea11ef7f602",
+      "sha256": "9a8a40a19a89a6d9768ad872b40bd105e1dfc55335463748dd978f85565e2c2d",
       "kind": "qualified-source"
     },
     {
@@ -103,7 +103,7 @@
     },
     {
       "path": "src/fpga/core/core_top.v",
-      "sha256": "9f984ec33e391bce8aabaf128240021c18a6ccd39320d4c1271a2f0a040ecd42",
+      "sha256": "903458683a6c839aa6189517d8c7f20da10f53e4e9b80ab1f4579956f8b4ce06",
       "kind": "qualified-source"
     },
     {
@@ -248,7 +248,7 @@
     },
     {
       "path": "src/rtl/bus/gba_bus.sv",
-      "sha256": "422b3d0b4c1009a005b038be881c05b749a3b2da7a60aaea9e75a09f2174de9f",
+      "sha256": "42e3e400285fd59affdb2d953f946a5ee1908faecd9957c4a68cd570b1184a56",
       "kind": "qualified-source"
     },
     {
@@ -288,7 +288,7 @@
     },
     {
       "path": "src/rtl/memory/gba_cartridge_rtc.sv",
-      "sha256": "17240ba1563147a43f4fbf21ea2cca049a17fe0f44f29fd7d8e17efe31cf2434",
+      "sha256": "90fcce604b561f3af99328aec5071b1c69862029a0da8e4f887f0ad912e53ace",
       "kind": "qualified-source"
     },
     {
@@ -338,7 +338,7 @@
     },
     {
       "path": "src/rtl/memory/gba_memory_map.sv",
-      "sha256": "99e0a7b965a5b70ac60a5568e58736ad4d5bdab9320e0ca6abbff47be706abcf",
+      "sha256": "532107c653faf53993c805ec11349ecc23d844ba95811c6e554b7708e7726116",
       "kind": "qualified-source"
     },
     {
@@ -648,7 +648,7 @@
     },
     {
       "path": "src/rtl/top/gba_system_top.sv",
-      "sha256": "318b9d719ecf87ef824275dc48a0e2a486152a6d4743132b37ba9a7795a9cf88",
+      "sha256": "8f11f4578657ddcb8f928316b9395ef5072bc722c7f82c7b85dc740826813d1e",
       "kind": "qualified-source"
     },
     {
@@ -834,6 +834,11 @@
     {
       "path": "src/rtl/memory/gba_gamepak_catalog_rom.sv",
       "sha256": "90fadb2609ff5b8f18fca9b6aec4afc215f9f9b17e794ad33d2443304c839da1",
+      "kind": "qualified-source"
+    },
+    {
+      "path": "src/rtl/memory/gba_gamepak_clock_read.sv",
+      "sha256": "7d8f32110a4e8c4660069d0739caeb7a964280c1cabd654caafac2c0a775b45e",
       "kind": "qualified-source"
     },
     {
