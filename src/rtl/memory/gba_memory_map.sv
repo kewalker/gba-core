@@ -1818,9 +1818,19 @@ module gba_memory_map #(
             dma_full_word = BLOCK_OAM ? oam_cpu_rdata : oam[dma_addr[9:2]];
     end
 
+    // BIOS, unused and save addresses do not answer DMA reads (channel 0
+    // cannot reach ROM either: its address has no such bit). The DMA then
+    // stores the value it read last, a halfword filling both halves.
+    reg [31:0] dma_last_read;
+    wire dma_read_open=dma_addr[31:25]==0 || dma_addr[31:24]>=8'h0e;
+    always_ff @(posedge clk)
+        if(reset) dma_last_read<=0;
+        else if(dma_req && !dma_write && dma_ready_signal && !dma_read_open)
+            dma_last_read<=dma_size==2'b01 ? {2{dma_mem_rdata[15:0]}} : dma_mem_rdata;
     always_comb begin
         dma_mem_rdata = dma_size == 2'b01 ?
             (dma_addr[1] ? {16'b0,dma_full_word[31:16]} : {16'b0,dma_full_word[15:0]}) : dma_full_word;
+        if(dma_read_open) dma_mem_rdata = dma_size==2'b01 ? {16'd0,dma_last_read[15:0]} : dma_last_read;
         if(dma_hit_eeprom) dma_mem_rdata={31'd0,eeprom_bit};
 `ifdef GBK_POCKET
 `ifdef GBK_DMA_WORD_REUSE
