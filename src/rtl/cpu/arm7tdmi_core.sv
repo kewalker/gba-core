@@ -950,10 +950,10 @@ module arm7tdmi_core #(
     endfunction
     wire [4:0] d_safe_dest=decode_safe_dest(d_dec_word,thumb,1'b0);
     // The decoding instruction's PC and its PC operand values (as execute
-    // formed them from r[15]: Rn PC+8 / Thumb +4; Rm PC+12 with a
-    // register-specified shift).
+    // formed them from r[15]: PC+8 / Thumb +4, or PC+12 for both Rn and Rm
+    // of data processing with a register-specified shift).
     wire [31:0] d_pc=d_next-(thumb ? 32'd2 : 32'd4);
-    wire [31:0] d_pc_rn=d_pc+(thumb ? 32'd4 : 32'd8);
+    wire [31:0] d_pc_rn=d_pc+(thumb ? 32'd4 : (d_word[27:25]==0 && d_word[4] && !d_word[7] ? 32'd12 : 32'd8));
     wire [31:0] d_pc_rm=d_pc+(thumb ? 32'd4 : (!d_word[25] && d_word[4] ? 32'd12 : 32'd8));
 `ifdef GBK_SHARED_ARM_SHIFT
     // {rrx, carry-is-C, carry, value}; C itself is applied in execute.
@@ -1339,7 +1339,8 @@ module arm7tdmi_core #(
             // decoded: bank-derived registers have settled by then.
             sim_refresh_live();
             thumb_instr_q=r[15][1] ? instr_reg[31:16] : instr_reg[15:0];
-            fetched_rn_value=fetched_read_indices[11:8]==15 ? r[15]+(thumb ? 32'd4 : 32'd8) :
+            fetched_rn_value=fetched_read_indices[11:8]==15 ? r[15]+(thumb ? 32'd4 :
+                (instr_reg[27:25]==0 && instr_reg[4] && !instr_reg[7] ? 32'd12 : 32'd8)) :
                 sim_logical(fetched_read_indices[11:8]);
             if(fetched_rm_pc)fetched_rm_value=r[15]+(thumb ? 32'd4 : (!instr_reg[25] && instr_reg[4] ? 32'd12 : 32'd8));
 `ifdef GBK_SHARED_ARM_SHIFT
