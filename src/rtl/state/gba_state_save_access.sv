@@ -1,3 +1,9 @@
+// Host-clock adapter for the EXISTING raw save port. A Memory restore leaves
+// the game's save data alone: each save word it offers is acknowledged without
+// a write, so the save the Pocket writes back at quit stays the newest one,
+// as in Play Cartridge (where only the game's own saves reach the cartridge).
+// Capture still reads the save data, so the Memory format is unchanged.
+//
 // Host-clock adapter for the EXISTING raw save port. Upstream owns the freeze
 // barrier and host-port arbitration. One descriptor and one response, no RAM,
 // command-engine writes or second storage controller. Accepted work always
@@ -30,7 +36,7 @@ module gba_state_save_access(
     // This breaks virtual-address translation -> raw-port selection -> backend
     // idle -> copier ready without accepting a transaction that cannot drain.
     assign request_ready=phase==SELECT && !reset &&
-        (!held || !owns_port || backend_fault || (selected_idle && !selected_done));
+        (!held || !owns_port || backend_fault || selected_write || (selected_idle && !selected_done));
     assign busy=phase!=IDLE;
     assign response_valid=phase==RESPONSE;
     // A SELECT request is not accepted yet: withdrawal releases it without a
@@ -40,10 +46,10 @@ module gba_state_save_access(
     // withdrawal at an edge. It never emits a strobe before acceptance. Using
     // live request_valid here recreated the copier-target -> selected-status
     // -> ready feedback path that descriptor registration was meant to break.
-    assign raw_access=owns_port && ((phase==SELECT && held && !reset && !backend_fault) ||
+    assign raw_access=owns_port && !selected_write && ((phase==SELECT && held && !reset && !backend_fault) ||
         phase==ISSUE || phase==WAIT || phase==RESPONSE);
     assign raw_eeprom=selected_eeprom;
-    assign raw_write=phase==ISSUE && selected_write && held && !reset && !backend_fault;
+    assign raw_write=1'b0;
     assign raw_read=phase==ISSUE && !selected_write && held && !reset && !backend_fault;
     assign raw_addr=selected_addr;
     assign raw_wdata=selected_data;
@@ -64,6 +70,7 @@ module gba_state_save_access(
                     if(reset || !request_valid)phase<=IDLE;
                     else if(request_ready)begin
                         if(!held || !owns_port || backend_fault)begin response_error<=1;phase<=RESPONSE;end
+                        else if(selected_write)phase<=RESPONSE;
                         else phase<=ISSUE;
                     end
                 end

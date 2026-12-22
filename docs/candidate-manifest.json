@@ -553,7 +553,7 @@
     },
     {
       "path": "src/rtl/state/gba_state_save_access.sv",
-      "sha256": "b7ddd7b8d1838d85d406bdd885c744b72c3a84ce576c5e28d221e0f42b7c79f6",
+      "sha256": "4a093ccb7b0128ee5c316ae2ec02ee55d6f04c1b300b171b44ecd481e427e578",
       "kind": "qualified-source"
     },
     {
