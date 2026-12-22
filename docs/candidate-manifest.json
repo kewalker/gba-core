@@ -848,7 +848,7 @@
     },
     {
       "path": "src/rtl/memory/gba_gamepak_flash.sv",
-      "sha256": "1b21c4a424bbe1bf0696821e19ae17a030f2acf53e3eae61dd4b9c7c7e10f83d",
+      "sha256": "3c7aed0da6e03634ce6b8c37d01323a05caadf3e8e0acc16493419f793555d36",
       "kind": "qualified-source"
     },
     {
@@ -893,7 +893,7 @@
     },
     {
       "path": "src/rtl/memory/gba_gamepak_save.sv",
-      "sha256": "26e258f08a076cfd448ca684b666c5ff4175ad39e7ba1c0b7012aa9248e688c3",
+      "sha256": "a148e0bc76134e5d73eb2a06491b43c1d0888bc1e08f83ab544bc9ffad80ab1f",
       "kind": "qualified-source"
     },
     {

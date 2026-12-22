@@ -10,6 +10,12 @@
 // ID_DELAY_CYCLES after entering ID mode before reading the ID, leaves with
 // F0 written twice, and waits again. A Sanyo LE26FV10N1TS read sooner can
 // return a wrong ID, and the save was then treated as an unsupported chip.
+//
+// Atmel AT29LV512 (ID 3D1F) has no erase: it writes whole 128-byte pages. The
+// caller programs all 128 bytes of a page in order. The first sends the unlock
+// (AA, 55, A0), the rest follow it directly, and the last waits
+// ID_DELAY_CYCLES (about 10 ms, the write cycle) before it is polled. A read
+// sooner could fall in the time the chip still accepts bytes for the page.
 module gba_gamepak_flash #(
     parameter integer GUARD_CYCLES=20,
     parameter integer ACCESS_CYCLES=20,
@@ -59,6 +65,8 @@ module gba_gamepak_flash #(
     reg bus_active=0,read_strobe=0,write_strobe=0;
     reg previous_toggle;
     reg [7:0] manufacturer;
+    // Known once IDENTIFY has run, which every commit does before it writes.
+    wire paged=chip_id==16'h3d1f && !linear && !(BANKED && large_chip);
     assign ready=enable && phase==IDLE;
     assign address_drive=enable && bus_active;
     assign data_drive=address_drive && writing;
@@ -75,7 +83,8 @@ module gba_gamepak_flash #(
         else case(phase)
             IDLE:if(request)begin
                 job<=operation;held_address<=address;held_data<=write_data;
-                step<=0;polls<=0;compare_poll<=0;error<=0;exit_again<=0;phase<=DECODE;
+                step<=paged && operation==PROGRAM && address[6:0]!=0 ? 3'd3 : 3'd0;
+                polls<=0;compare_poll<=0;error<=0;exit_again<=0;phase<=DECODE;
                 banking<=BANKED && large_chip && (!bank_known || bank!=(BANKED && address[ADDRESS_BITS-1]));
             end
             DECODE:begin
@@ -153,7 +162,13 @@ module gba_gamepak_flash #(
                         step<=7;exit_again<=1;
                         if(exit_again)begin polls<=0;pause_done<=1;phase<=PAUSE;end
                     end
-                end else if(writing)step<=step+1'b1;
+                end else if(writing)begin
+                    step<=step+1'b1;
+                    if(paged && step==3)begin
+                        if(full_address[6:0]!=7'h7f)begin phase<=IDLE;done<=1;end
+                        else begin polls<=0;pause_done<=0;phase<=PAUSE;end
+                    end
+                end
                 else if(compare_poll && previous_toggle==sample[6] &&
                     (job==ERASE ? sample==8'hff : sample==job_data))begin
                     phase<=IDLE;done<=1;

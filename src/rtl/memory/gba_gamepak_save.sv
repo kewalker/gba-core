@@ -102,8 +102,11 @@ module gba_gamepak_save #(
     assign writeback_allowed=EEPROM_MEDIA && import_ok && trusted && !write_failed;
     wire in_fallback=FALLBACK_SAVE && pass==FALLBACK;
     wire [7:0] desired=word_data[7:0];
-    // An EEPROM sector is one 8-byte block; Flash sectors are 4 KiB.
-    wire [ADDRESS_BITS-1:0] sector_mask=eeprom_mode ? ADDRESS_BITS'(7) : ADDRESS_BITS'({SECTOR_BITS{1'b1}});
+    // An EEPROM sector is one 8-byte block; Flash sectors are 4 KiB, or the
+    // 128-byte page an Atmel chip erases and writes in one step.
+    wire paged=!eeprom_mode && !linear && !(LARGE_SAVE && large_save) && flash_id==16'h3d1f;
+    wire [ADDRESS_BITS-1:0] sector_mask=eeprom_mode ? ADDRESS_BITS'(7) : paged ? ADDRESS_BITS'(127) :
+        ADDRESS_BITS'({SECTOR_BITS{1'b1}});
     wire [ADDRESS_BITS-1:0] sector_base=cursor & ~sector_mask;
     wire sector_last=(cursor & sector_mask)==sector_mask;
     // Capacity is the full range shifted down by 0, 1 or 2 address bits.
@@ -113,10 +116,10 @@ module gba_gamepak_save #(
         eeprom_narrow ? ADDRESS_BITS'(511) : ADDRESS_BITS'(8191);
     wire last_byte=cursor==last_address;
     wire last_sector=(cursor | sector_mask)==last_address;
-    // 64 KiB: Macronix MX29L512, SST 39VF512, Panasonic MN63F805.
+    // 64 KiB: Macronix MX29L512, SST 39VF512, Panasonic MN63F805, Atmel AT29LV512.
     // 128 KiB: Macronix MX29L010, Sanyo LE26FV10N1TS (banked).
     wire identify_ok=large_mode ? (flash_id==16'h09c2 || flash_id==16'h1362) :
-        (flash_id==16'h1cc2 || flash_id==16'hd4bf || (LARGE_SAVE && flash_id==16'h1b32));
+        (flash_id==16'h1cc2 || flash_id==16'hd4bf || flash_id==16'h3d1f || (LARGE_SAVE && flash_id==16'h1b32));
     wire [31:0] imported_word={flash_rdata,word_data[31:8]};
     localparam integer CHUNK_BITS=$clog2(BACKUP_CHUNK_BYTES);
     (* ramstyle="M10K, no_rw_check" *) reg [31:0] archive_chunk[0:BACKUP_CHUNK_BYTES/4-1];
@@ -301,10 +304,11 @@ module gba_gamepak_save #(
                 else if(linear)start_sector(VERIFY,sector_base);
                 else begin
                     cursor<=sector_base;
-                    access_flash(ERASE);
+                    if(paged)begin pass<=REWRITE;phase<=SRAM_READ;end
+                    else access_flash(ERASE);
                 end
-            // Erased Flash already holds 0xFF; EEPROM writes whole blocks.
-            PROGRAM_BYTE:if(desired==8'hff && !eeprom_mode)begin
+            // Erased Flash already holds 0xFF; EEPROM and Atmel write whole sectors.
+            PROGRAM_BYTE:if(desired==8'hff && !eeprom_mode && !paged)begin
                 if(sector_last)start_sector(VERIFY,sector_base);else advance_byte();
             end else access_flash(PROGRAM);
             BACKUP:if(PRESERVE && indexing)begin
