@@ -483,7 +483,7 @@
     },
     {
       "path": "src/rtl/serial/gba_serial.sv",
-      "sha256": "b5320793815a363d5bbde00c6aba4267f9ba838a090e54a97a0c4fee493841a9",
+      "sha256": "cdd7021558f794c87a76b9d4aeedff3655a4095c9e911fad1c18b3877e1130e0",
       "kind": "qualified-source"
     },
     {

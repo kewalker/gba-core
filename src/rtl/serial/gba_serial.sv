@@ -42,13 +42,6 @@ module gba_serial #(
 `ifdef GBK_SAVESTATE
     wire state_frozen=state_hold===1'b1;
     reg state_disconnected;
-    // A physical peer cannot rewind with this console. A state operation
-    // disconnects the cable until guest reset, while preserving guest protocol
-    // progress as it would stand after unplugging. Normal play is unchanged.
-    always @(posedge clk)begin
-        if(reset)state_disconnected<=0;
-        else if(state_prepare===1'b1 && state_frozen)state_disconnected<=1;
-    end
     assign state_valid=!reset && state_frozen && state_disconnected && state_addr<10;
     always @*begin
         state_rdata=0;
@@ -101,6 +94,22 @@ module gba_serial #(
     wire [15:0] rcnt_next=((rcnt&~mask[15:0]) | aligned[15:0]&mask[15:0]) & 16'hc1ff;
     wire hit=addr[31:16]==16'h0400;
     wire store=access && write && hit;
+`ifdef GBK_SAVESTATE
+    // A physical peer cannot rewind with this console. A state operation
+    // disconnects the cable, while preserving guest protocol progress as it
+    // would stand after unplugging. It stays so until the game sets the port
+    // up again, as it does to start a link: RCNT is written with no transfer
+    // running, or the mode changes. An exchange cut off midway is never
+    // resumed. Normal play is unchanged.
+    wire link_setup=store && !state_frozen &&
+        ((addr[15:2]==14'h4d && |mask[15:0] && (!busy || rcnt_next[15:14]!=rcnt[15:14])) ||
+         (addr[15:2]==14'h4a && |mask[15:0] && control_word[13:12]!=mode));
+    always @(posedge clk)begin
+        if(reset)state_disconnected<=0;
+        else if(state_prepare===1'b1 && state_frozen)state_disconnected<=1;
+        else if(link_setup)state_disconnected<=0;
+    end
+`endif
 `ifdef GBK_LINK_MULTIPLAYER
     wire multi_control_store=store && addr[15:2]==14'h4a;
     wire multiplayer=!rcnt[15] && mode==2;
