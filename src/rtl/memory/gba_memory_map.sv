@@ -1576,6 +1576,11 @@ module gba_memory_map #(
             dma_ready_signal = dma_req;
         if (!dma_write && dma_addr[31:24] >= 8'h08 && dma_addr[31:24] <= 8'h0d)
             dma_ready_signal = dma_req && cart_dma_response_valid;
+        // Nothing answers a DMA write to ROM, or a DMA to the save and unused
+        // regions. The transfer still finishes: waiting would hold the CPU
+        // forever (mGBA suite, memory and DMA tests).
+        if (dma_write ? dma_addr[31:24]==8'h01 || dma_addr[31:24]>=8'h08 : dma_addr[31:24]>=8'h0e)
+            dma_ready_signal = dma_req;
         if(dma_hit_eeprom) dma_ready_signal=dma_req && eeprom_ready;
 `ifdef GBK_GAMEPAK_NATIVE_BUS
         if(native_dma_access)dma_ready_signal=dma_req && cart_dma_response_valid;
