@@ -26,6 +26,18 @@ module gba_vram_render_scheduler #(
     output logic [15:0]          obj_word_addr,
     output logic                 obj_word_valid
 );
+    // The BG mode comes from DISPCNT on the CPU clock, which is asynchronous
+    // to this one. Bring it over once, so every register below sees one value:
+    // wrap_round feeds both selected_port and the one-hot selected_lane, and a
+    // mode change captured differently by the two could leave the lane empty.
+    // An empty lane never wraps again, and VRAM reads stay broken until reset.
+    (* altera_attribute="-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [2:0] mode_sync1=0,mode_sync2=0;
+    always_ff @(posedge render_clk) begin
+        mode_sync1<={mode2_window_reads,mode1_affine_reads,mode2_affine_reads};
+        mode_sync2<=mode_sync1;
+    end
+    wire mode2_window=mode_sync2[2],mode1_affine=mode_sync2[1],mode2_affine=mode_sync2[0];
     logic [$clog2(WORDS)-1:0] ram_addr;
     logic [$clog2(WORDS)-1:0] next_ram_addr;
     logic [31:0] ram_cpu_rdata;
@@ -33,7 +45,7 @@ module gba_vram_render_scheduler #(
     logic [$clog2(PORTS)-1:0] selected_port;
     logic [PORTS-1:0] selected_lane;
     wire wrap_round=selected_lane[PORTS-1] ||
-        (PORTS>8 && WINDOW_SLOT_ALIASES && mode2_window_reads && |(selected_lane >> 7));
+        (PORTS>8 && WINDOW_SLOT_ALIASES && mode2_window && |(selected_lane >> 7));
     wire [$clog2(PORTS)-1:0] next_port=wrap_round ? '0 : selected_port+1'b1;
     logic [$clog2(PORTS)-1:0] issued_port;
     logic [$clog2(PORTS)-1:0] waiting_port;
@@ -174,7 +186,7 @@ module gba_vram_render_scheduler #(
             // Mode 2 has no text BG1. Reuse its slots for a second
             // sample of each window mask, tagging the result for the
             // original mask output. Halfword tags follow the same pipeline.
-            if (WINDOW_SLOT_ALIASES && mode1_affine_reads) begin
+            if (WINDOW_SLOT_ALIASES && mode1_affine) begin
                 case(selected_port)
                     0,5: issued_port <= 4;
                     1: issued_port <= 0;
@@ -185,7 +197,7 @@ module gba_vram_render_scheduler #(
                     8: issued_port <= 6;
                     default: issued_port <= selected_port;
                 endcase
-            end else if (WINDOW_SLOT_ALIASES && mode2_affine_reads) begin
+            end else if (WINDOW_SLOT_ALIASES && mode2_affine) begin
                 case(selected_port)
                     0,2:issued_port<=0;
                     1,3:issued_port<=4;
@@ -194,9 +206,9 @@ module gba_vram_render_scheduler #(
                     default:issued_port<=selected_port;
                 endcase
             end
-            else if (WINDOW_SLOT_ALIASES && mode2_window_reads && selected_port == 2)
+            else if (WINDOW_SLOT_ALIASES && mode2_window && selected_port == 2)
                 issued_port <= 6;
-            else if (WINDOW_SLOT_ALIASES && mode2_window_reads && selected_port == 3)
+            else if (WINDOW_SLOT_ALIASES && mode2_window && selected_port == 3)
                 issued_port <= 1;
             else
                 issued_port <= selected_port;

@@ -413,7 +413,7 @@
     },
     {
       "path": "src/rtl/memory/gba_vram_render_scheduler.sv",
-      "sha256": "6c2699cd90e12390643ee049c49269d57272d47b886d43dfb999b66088a7f412",
+      "sha256": "175a3e90b50fa456b57ca0e1f0e6b8232cd0d10907d23fab2577a56c1258def6",
       "kind": "qualified-source"
     },
     {
