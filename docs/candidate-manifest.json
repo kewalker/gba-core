@@ -288,7 +288,7 @@
     },
     {
       "path": "src/rtl/memory/gba_cartridge_rtc.sv",
-      "sha256": "90fcce604b561f3af99328aec5071b1c69862029a0da8e4f887f0ad912e53ace",
+      "sha256": "70bd835223b29c5932b2351e44848146cf30b9a4b7a618f8f2679cf91c24fb6c",
       "kind": "qualified-source"
     },
     {
@@ -838,7 +838,7 @@
     },
     {
       "path": "src/rtl/memory/gba_gamepak_clock_read.sv",
-      "sha256": "38d7cc1f184c99ee0a546918248342d607b147b8d9d1d5a0583481d8016fbc34",
+      "sha256": "97eb457621675ead6de0bd81d47f2ca7f9ac417b7e0493fa7c039150687a3cda",
       "kind": "qualified-source"
     },
     {

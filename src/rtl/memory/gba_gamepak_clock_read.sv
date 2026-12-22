@@ -3,14 +3,14 @@
 // It only reads: the chip is sent its status and date/time read commands, as
 // Pokemon Emerald does (pokeemerald siirtc.c), and its time is never set.
 // Direction and read enable are left as after power-on (0).
-// `valid` holds only for a powered chip with a well-formed date and time.
+// `valid` holds for a chip whose battery has not run out.
 module gba_gamepak_clock_read (
     input wire clk,reset,start,
     output reg busy=0,
     output reg done=0,
     output reg valid=0,
-    // {second,minute,hour (24 h),5'd0,weekday,day,month,year}, BCD, and the
-    // status byte as the emulated clock keeps it. Steady once done.
+    // The date and time as the chip sends it, {second,minute,hour,weekday,
+    // day,month,year} in BCD, and its status byte. Steady once done.
     output wire [55:0] calendar,
     output wire [7:0] control,
     // Game Pak pins: halfword accesses to the GPIO registers at 0x080000C4,
@@ -41,16 +41,9 @@ module gba_gamepak_clock_read (
     reg [3:0] value=0;
     // Halfword addresses 0x62, 0x63 and 0x64, then the written value.
     assign pins={8'd0,tick<16 ? {13'd12,register==DATA ? 3'd2 : register==DIRECTION ? 3'd3 : 3'd4} : {12'd0,value}};
-    function automatic bcd_ok(input [7:0] number,input [7:0] low,high);
-        bcd_ok=number[3:0]<10 && number[7:4]<10 && number>=low && number<=high;
-    endfunction
-    // The emulated clock keeps hours in 24-hour form. In 12-hour mode bit 7
-    // is PM; in 24-hour mode it is set from noon and is not part of the hour.
-    wire [7:0] hour_raw=shift[39:32];
-    wire [7:0] hour_base=(hour_raw & 8'h3f)==8'h12 && !status[6] ? 8'h00 : hour_raw & 8'h3f;
-    wire [7:0] hour=status[6] || !hour_raw[7] ? hour_base :
-        (hour_base[3:0]>=8 ? hour_base+8'h18 : hour_base+8'h12);
-    assign calendar={shift[55:48] & 8'h7f,shift[47:40],hour,5'd0,shift[26:24],shift[23:0]};
+    // In 24-hour mode the chip may set bit 7 of the hour from noon (the PM
+    // flag); it is not part of the hour there.
+    assign calendar={shift[55:40],shift[39] && !status[6],shift[38:0]};
     assign control=status & 8'h6a;
     wire [7:0] command=datetime ? READ_DATETIME : READ_STATUS;
     wire [5:0] data_bits=datetime ? 6'd55 : 6'd7;
@@ -129,10 +122,9 @@ module gba_gamepak_clock_read (
             end
             default:begin
                 busy<=0;done<=1;stage<=IDLE;
-                // Bit 7 of the status is set after the battery has run out.
-                valid<=!status[7] && bcd_ok(shift[7:0],8'h00,8'h99) && bcd_ok(shift[15:8],8'h01,8'h12) &&
-                    bcd_ok(shift[23:16],8'h01,8'h31) && shift[31:24]<=8'h06 && bcd_ok(hour,8'h00,8'h23) &&
-                    bcd_ok(shift[47:40],8'h00,8'h59) && bcd_ok(shift[55:48] & 8'h7f,8'h00,8'h59);
+                // Bit 7 of the status is set after the battery has run out. The
+                // emulated clock checks the time itself, as when a game sets it.
+                valid<=!status[7];
             end
         endcase
     end
