@@ -108,6 +108,22 @@ module gba_ppu #(
     // Text row caches run on render_clk; release them in that domain.
     wire render_domain_reset;
     gba_reset_sync render_domain_reset_sync(.clk(render_clk),.reset_in(reset),.reset_out(render_domain_reset));
+    // Display control reaches the render-clock caches from the CPU clock
+    // (live registers) or the video clock (fast-forward replay), both
+    // asynchronous to render_clk. Bring each bit over once, so every register
+    // in a cache sees one value: a change captured differently by a cache's
+    // state, tags and valid bits could leave it in a state it does not leave.
+    // The copies trail the live registers by two render clocks (15 ns).
+    (* altera_attribute="-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    logic [95:0] render_control_meta=0,render_control=0;
+    always_ff @(posedge render_clk) begin
+        render_control_meta<={dispcnt,mosaic,bg0cnt,bg1cnt,bg2cnt,bg3cnt};
+        render_control<=render_control_meta;
+    end
+    wire [15:0] render_dispcnt=render_control[95:80],render_mosaic=render_control[79:64];
+    wire [15:0] render_bg0cnt=render_control[63:48],render_bg1cnt=render_control[47:32];
+    wire [15:0] render_bg2cnt=render_control[31:16],render_bg3cnt=render_control[15:0];
+    wire [2:0] render_mode=render_dispcnt[2:0];
 `ifdef GBK_SAVESTATE
     wire render_cache_reset=render_domain_reset || state_render_invalidate===1'b1;
 `else
@@ -280,7 +296,7 @@ module gba_ppu #(
 `else
             .reset,
 `endif
-            .x,.y(y[7:0]),.dispcnt,.mosaic(mosaic[15:8]),
+            .x,.y(y[7:0]),.dispcnt(render_dispcnt),.mosaic(render_mosaic[15:8]),
             .oam_addr(oam_read_addr),.oam_data(oam_read_data),
             .oam(oam_data_flat),.tile_addr(row_obj_addr),.tile_data(obj_tile_read_data),
             .tile_word_data(obj_tile_read_word),
@@ -304,8 +320,8 @@ module gba_ppu #(
     generate if(EXTERNAL_VRAM && !FAST_RENDER) begin : text_rows
         wire [19:0] control_coordinates;
         wire [9:0] mosaic_control_x,mosaic_control_y;
-        gba_mosaic_coordinate #(.COORD_BITS(NATIVE_TIMING ? 8 : $clog2(TOTAL_W))) control_horizontal(.clk(render_clk),.coordinate({1'b0,control_coordinates[8:0]}),.size(mosaic[3:0]),.snapped(mosaic_control_x));
-        gba_mosaic_coordinate #(.COORD_BITS($clog2(TOTAL_H))) control_vertical(.clk(render_clk),.coordinate(control_coordinates[18:9]),.size(mosaic[7:4]),.snapped(mosaic_control_y));
+        gba_mosaic_coordinate #(.COORD_BITS(NATIVE_TIMING ? 8 : $clog2(TOTAL_W))) control_horizontal(.clk(render_clk),.coordinate({1'b0,control_coordinates[8:0]}),.size(render_mosaic[3:0]),.snapped(mosaic_control_x));
+        gba_mosaic_coordinate #(.COORD_BITS($clog2(TOTAL_H))) control_vertical(.clk(render_clk),.coordinate(control_coordinates[18:9]),.size(render_mosaic[7:4]),.snapped(mosaic_control_y));
         if(NATIVE_TIMING) begin : protected_requests
             gba_render_coordinate_transfer #(.FRAME_LINES(TOTAL_H)) coordinate_transfer(.video_clk(clk),.render_clk,
 `ifdef GBK_SAVESTATE
@@ -319,31 +335,31 @@ module gba_ppu #(
         end
         gba_text_row_cache #(.FRAME_LINES(TOTAL_H),.COHERENT_CONTROL(NATIVE_TIMING)) bg0(.clk(render_clk),
             .reset(render_cache_reset),
-            .enabled(mode<=1 && dispcnt[8]),.x(bg0cnt[6] ? mosaic_x[8:0] : x),.y(bg0cnt[6] ? mosaic_y : cache_y),
-            .control_x(bg0cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(bg0cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
+            .enabled(render_mode<=1 && render_dispcnt[8]),.x(render_bg0cnt[6] ? mosaic_x[8:0] : x),.y(render_bg0cnt[6] ? mosaic_y : cache_y),
+            .control_x(render_bg0cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(render_bg0cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
             .control_blank(control_coordinates[19]),
-            .cnt(bg0cnt),.hofs(bg0hofs),.vofs(bg0vofs),.map_addr(bg_map_read_addr),.tile_addr(bg_tile_read_addr),
+            .cnt(render_bg0cnt),.hofs(bg0hofs),.vofs(bg0vofs),.map_addr(bg_map_read_addr),.tile_addr(bg_tile_read_addr),
             .map_data(bg_map_read_data),.tile_data(bg_tile_read_data),.palette_index(cached_palette0));
         gba_text_row_cache #(.FRAME_LINES(TOTAL_H),.COHERENT_CONTROL(NATIVE_TIMING)) bg1(.clk(render_clk),
             .reset(render_cache_reset),
-            .enabled(mode<=1 && dispcnt[9]),.x(bg1cnt[6] ? mosaic_x[8:0] : x),.y(bg1cnt[6] ? mosaic_y : cache_y),
-            .control_x(bg1cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(bg1cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
+            .enabled(render_mode<=1 && render_dispcnt[9]),.x(render_bg1cnt[6] ? mosaic_x[8:0] : x),.y(render_bg1cnt[6] ? mosaic_y : cache_y),
+            .control_x(render_bg1cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(render_bg1cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
             .control_blank(control_coordinates[19]),
-            .cnt(bg1cnt),.hofs(bg1hofs),.vofs(bg1vofs),.map_addr(bg1_map_read_addr),.tile_addr(bg1_tile_read_addr),
+            .cnt(render_bg1cnt),.hofs(bg1hofs),.vofs(bg1vofs),.map_addr(bg1_map_read_addr),.tile_addr(bg1_tile_read_addr),
             .map_data(bg1_map_read_data),.tile_data(bg1_tile_read_data),.palette_index(cached_palette1));
         gba_text_row_cache #(.FRAME_LINES(TOTAL_H),.COHERENT_CONTROL(NATIVE_TIMING)) bg2(.clk(render_clk),
             .reset(render_cache_reset),
-            .enabled(mode==0 && dispcnt[10]),.x(bg2cnt[6] ? mosaic_x[8:0] : x),.y(bg2cnt[6] ? mosaic_y : cache_y),
-            .control_x(bg2cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(bg2cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
+            .enabled(render_mode==0 && render_dispcnt[10]),.x(render_bg2cnt[6] ? mosaic_x[8:0] : x),.y(render_bg2cnt[6] ? mosaic_y : cache_y),
+            .control_x(render_bg2cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(render_bg2cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
             .control_blank(control_coordinates[19]),
-            .cnt(bg2cnt),.hofs(bg2hofs),.vofs(bg2vofs),.map_addr(cached_map2),.tile_addr(cached_tile2),
+            .cnt(render_bg2cnt),.hofs(bg2hofs),.vofs(bg2vofs),.map_addr(cached_map2),.tile_addr(cached_tile2),
             .map_data(bg2_map_read_data),.tile_data(bg2_tile_read_data),.palette_index(cached_palette2));
         gba_text_row_cache #(.FRAME_LINES(TOTAL_H),.COHERENT_CONTROL(NATIVE_TIMING)) bg3(.clk(render_clk),
             .reset(render_cache_reset),
-            .enabled(mode==0 && dispcnt[11]),.x(bg3cnt[6] ? mosaic_x[8:0] : x),.y(bg3cnt[6] ? mosaic_y : cache_y),
-            .control_x(bg3cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(bg3cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
+            .enabled(render_mode==0 && render_dispcnt[11]),.x(render_bg3cnt[6] ? mosaic_x[8:0] : x),.y(render_bg3cnt[6] ? mosaic_y : cache_y),
+            .control_x(render_bg3cnt[6] ? mosaic_control_x[8:0] : control_coordinates[8:0]),.control_y(render_bg3cnt[6] ? mosaic_control_y : control_coordinates[18:9]),
             .control_blank(control_coordinates[19]),
-            .cnt(bg3cnt),.hofs(bg3hofs),.vofs(bg3vofs),.map_addr(cached_map3),.tile_addr(cached_tile3),
+            .cnt(render_bg3cnt),.hofs(bg3hofs),.vofs(bg3vofs),.map_addr(cached_map3),.tile_addr(cached_tile3),
             .map_data(bg3_map_read_data),.tile_data(bg3_tile_read_data),.palette_index(cached_palette3));
         assign affine_map3=(mode==1 ? de && dispcnt[10] : bg3_fetch_active) ? bg3_affine_map_byte_addr>>1 : 16'd0;
         assign bg2_map_read_addr=mode==2 ? affine2_map_addr : cached_map2;

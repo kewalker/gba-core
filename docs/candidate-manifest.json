@@ -23,7 +23,7 @@
     },
     {
       "path": "src/fpga/ap_core.qsf",
-      "sha256": "b68a6c2841c8a35449845570e2d81262fa2e90db0685d2ad97a784b01227c90f",
+      "sha256": "111bf8c01fe00cf44eb0919dd69307564f1483661afe11107aa85285acc46744",
       "kind": "qualified-source"
     },
     {
@@ -473,7 +473,7 @@
     },
     {
       "path": "src/rtl/ppu/gba_ppu.sv",
-      "sha256": "9533ec12313b92ade950d36afc23ab153041b8a5a316ea81603e505abeec5fc4",
+      "sha256": "58c56dc25eaa3299a440125b330346e7dc596012f0176bc7c6fa29e243a8339f",
       "kind": "qualified-source"
     },
     {

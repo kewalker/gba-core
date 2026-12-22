@@ -294,6 +294,10 @@ set_global_assignment -name TOP_LEVEL_ENTITY apf_top
 set_global_assignment -name NUM_PARALLEL_PROCESSORS 4
 set_global_assignment -name VERILOG_MACRO "GBK_POCKET"
 set_global_assignment -name SAFE_STATE_MACHINE ON
+# Keep every synchronizer chain in ordinary registers. Shift-register
+# recognition packed unrelated host- and video-clock synchronizers into
+# M10K shift registers, where only the first stage is a fabric register.
+set_global_assignment -name AUTO_SHIFT_REGISTER_RECOGNITION OFF
 set_global_assignment -name ADV_NETLIST_OPT_SYNTH_WYSIWYG_REMAP ON
 set_global_assignment -name SYNTH_PROTECT_SDC_CONSTRAINT ON
 set_global_assignment -name PRE_MAPPING_RESYNTHESIS OFF
