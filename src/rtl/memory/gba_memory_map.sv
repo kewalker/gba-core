@@ -967,7 +967,8 @@ module gba_memory_map #(
             case ({a[15:2],2'b00})
                 16'h0000: io_word={16'b0,ppu_dispcnt};
                 16'h0004: io_word={8'b0,vcount,dispstat_value};
-                16'h0008: io_word={ppu_bg1cnt,ppu_bg0cnt};
+                // Bit 13 exists only in BG2CNT and BG3CNT.
+                16'h0008: io_word={ppu_bg1cnt,ppu_bg0cnt} & 32'hdfffdfff;
                 16'h000c: io_word={ppu_bg3cnt,ppu_bg2cnt};
                 16'h0010: io_word={7'b0,ppu_bg0vofs,7'b0,ppu_bg0hofs};
                 16'h0014: io_word={7'b0,ppu_bg1vofs,7'b0,ppu_bg1hofs};
@@ -983,7 +984,7 @@ module gba_memory_map #(
                 16'h003c: io_word={4'b0,bg3_programmed_y};
                 16'h0040: io_word={ppu_win1h,ppu_win0h};
                 16'h0044: io_word={ppu_win1v,ppu_win0v};
-                16'h0048: io_word={ppu_winout,ppu_winin};
+                16'h0048: io_word={ppu_winout,ppu_winin} & 32'h3f3f3f3f;
                 16'h004c: io_word=0; // MOSAIC is write-only.
                 16'h0050: io_word={ppu_bldalpha,ppu_bldcnt};
                 16'h0204: io_word={16'd0,timing_waitcnt};
