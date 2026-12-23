@@ -549,6 +549,13 @@ synch_3 cart_load_missing_sync(.i(cart_trial_rejected),.o(cart_load_missing_vide
     .clk(clk_core_12288),.rise(),.fall());
 synch_3 cart_load_failed_sync(.i(cart_boot_failed || cart_trial_rejected),.o(cart_load_failed_video),
     .clk(clk_core_12288),.rise(),.fall());
+// The last game save did not reach the cartridge.
+wire cart_save_failed,cart_save_failed_video;
+`ifndef GBK_GAMEPAK_AUTO_WRITEBACK
+assign cart_save_failed=1'b0;
+`endif
+synch_3 cart_save_failed_sync(.i(cart_save_failed),.o(cart_save_failed_video),
+    .clk(clk_core_12288),.rise(),.fall());
 // Shown from the first scanout frame until the guest is released.
 wire cart_loading_video=cart_trial_selected && !cart_boot_frame_ready;
 `endif
@@ -946,7 +953,7 @@ gba_gamepak_save_scheduler writeback_schedule(
 `endif
 
     .pending(cart_save_pending),.reset_block(cart_save_flush_block),.restored(cart_save_restored),
-    .status());
+    .write_failed(cart_save_failed),.status());
 `else
 wire cart_write_requested=bridge_wr && bridge_addr==32'h10000020 &&
     bridge_wr_data==32'h00000001 && osnotify_inmenu;
@@ -2518,9 +2525,9 @@ gba_playtime_overlay #(
     ) playtime_overlay(.clk(clk_core_12288),.reset(core_video_reset),
 `ifdef GBK_GAMEPAK_LOADING_SCREEN
     .loading(cart_loading_video),.load_failed(cart_load_failed_video),.load_missing(cart_load_missing_video),
-    .load_progress(cart_progress_video),
+    .load_progress(cart_progress_video),.save_failed(cart_save_failed_video),
 `else
-    .loading(1'b0),.load_failed(1'b0),.load_missing(1'b0),.load_progress(8'd0),
+    .loading(1'b0),.load_failed(1'b0),.load_missing(1'b0),.load_progress(8'd0),.save_failed(1'b0),
 `endif
     .rgb_in(gba_apf_rgb),.de_in(gba_apf_de),.skip_in(gba_apf_skip),.hs_in(gba_apf_hs),.vs_in(gba_apf_vs),
     .short_frame(gba_aspect_crop),.show(gba_overlay_show),.corner(gba_overlay_corner),.wall_valid(gba_overlay_wall_valid),

@@ -69,6 +69,8 @@ endmodule
 // red and the text becomes "No cartridge" (load_missing: the Pocket reports no
 // usable GBA cartridge) or "Check cart" (nothing could be read: an empty
 // slot, which the Pocket still reports as a powered cartridge, or bad contacts).
+// During play they show "Save failed!" over the game for 512 frames (about 8.5
+// seconds) when a save did not reach the cartridge, whatever the overlay setting.
 module gba_playtime_overlay #(parameter bit LOADING=0)(
     input wire clk,reset,
     input wire [23:0] rgb_in,
@@ -81,6 +83,7 @@ module gba_playtime_overlay #(parameter bit LOADING=0)(
     input wire [27:0] session_hhmm,total_hhmm,
     input wire loading,load_failed,load_missing, // video clock; used only when LOADING
     input wire [7:0] load_progress, // 0..255 of the copy
+    input wire save_failed, // video clock; the last cartridge write failed
     output wire [23:0] rgb,
     output reg de=0,
     output reg skip=0,
@@ -94,7 +97,8 @@ module gba_playtime_overlay #(parameter bit LOADING=0)(
     reg clock_valid=0;
     reg [15:0] wall=0;
     reg [27:0] session=0,total=0;
-    function automatic [14:0] glyph(input [4:0] ch);
+    // Symbols from 32 up appear only in the fixed messages.
+    function automatic [14:0] glyph(input [5:0] ch);
         case(ch)
             0:glyph=15'b111_101_101_101_111;
             1:glyph=15'b010_110_010_010_111;
@@ -126,10 +130,15 @@ module gba_playtime_overlay #(parameter bit LOADING=0)(
             27:glyph=15'b010_111_010_010_011; // t
             28:glyph=15'b000_111_111_100_111; // e
             29:glyph=15'b100_101_110_101_101; // k
+            32:glyph=15'b111_100_111_001_111; // S
+            33:glyph=15'b000_000_101_101_010; // v
+            34:glyph=15'b011_010_111_010_010; // f
+            35:glyph=15'b010_010_010_010_010; // l
+            36:glyph=15'b010_010_010_000_010; // !
             default:glyph=15'b000_000_111_000_000; // unavailable clock
         endcase
     endfunction
-    function automatic [1:0] raster_mask(input [4:0] symbol,input [2:0] px,py);
+    function automatic [1:0] raster_mask(input [5:0] symbol,input [2:0] px,py);
         reg [14:0] bitmap;
         begin
             bitmap=glyph(symbol);raster_mask=0;
@@ -143,13 +152,14 @@ module gba_playtime_overlay #(parameter bit LOADING=0)(
             end
         end
     endfunction
-    // Messages are twelve 5-pixel cells: " Loading... ", "No cartridge" and
-    // " Check cart ". "Loading..." keeps its original position, (95,70).
-    function automatic [4:0] message_symbol(input integer bank,character);
+    // Messages are twelve 5-pixel cells: " Loading... ", "No cartridge",
+    // " Check cart " and "Save failed!". "Loading..." keeps its original position, (95,70).
+    function automatic [5:0] message_symbol(input integer bank,character);
         string text;
         begin
-            text=bank==0 ? " Loading... " : bank==1 ? "No cartridge" : " Check cart ";
+            text=bank==0 ? " Loading... " : bank==1 ? "No cartridge" : bank==2 ? " Check cart " : "Save failed!";
             case(text[character])
+                "S":message_symbol=32;"v":message_symbol=33;"f":message_symbol=34;"l":message_symbol=35;"!":message_symbol=36;
                 "L":message_symbol=18;"o":message_symbol=19;"a":message_symbol=20;"d":message_symbol=14;
                 "i":message_symbol=21;"n":message_symbol=22;"g":message_symbol=23;".":message_symbol=24;
                 "N":message_symbol=13;"C":message_symbol=11;"c":message_symbol=25;"r":message_symbol=26;
@@ -160,10 +170,10 @@ module gba_playtime_overlay #(parameter bit LOADING=0)(
     // 4096x2 still fills one M10K; release builds keep the 2048-entry ROM.
     (* romstyle="M10K" *) reg [1:0] font_masks[0:(LOADING ? 4095 : 2047)];
     initial begin
-        for(integer n=0;n<2048;n=n+1)font_masks[n]=raster_mask(n[10:6],n[5:3],n[2:0]);
+        for(integer n=0;n<2048;n=n+1)font_masks[n]=raster_mask({1'b0,n[10:6]},n[5:3],n[2:0]);
         // Upper half: one 64x8 bitmap per message, addressed {bank,row,column}.
         if(LOADING)for(integer n=0;n<2048;n=n+1)
-            font_masks[2048+n]=n<1536 && n%64<60 && (n/64)%8<7 ?
+            font_masks[2048+n]=n%64<60 && (n/64)%8<7 ?
                 raster_mask(message_symbol(n/512,(n%64)/5),3'((n%64)%5),3'((n/64)%8)) : 2'd0;
     end
     reg [1:0] pixel_mask=0;
@@ -171,16 +181,24 @@ module gba_playtime_overlay #(parameter bit LOADING=0)(
     reg [7:0] progress=0;
     // The message is a fixed 60x7 bitmap at (90,70) in the font ROM's upper
     // half, addressed {bank, row, column}; the playtime text path is untouched.
-    wire in_loading_text=x>=9'd90 && x<9'd150 && y>=9'd70 && y<9'd77;
+    wire in_message_x=x>=9'd90 && x<9'd150;
+    wire in_loading_text=in_message_x && y>=9'd70 && y<9'd77;
+    // "Save failed!" is at (90,38): the same row and column arithmetic, and
+    // clear of every overlay position.
+    reg show_warning=0;
+    reg [9:0] warning_age=0;
+    wire in_warning_text=show_warning && in_message_x && y>=9'd38 && y<9'd45;
+    // A red panel keeps it readable over game text: x 84..155, y 35..47.
+    wire in_warning_panel=show_warning && x>=9'd84 && x<9'd156 && y>=9'd35 && y<9'd48;
     wire [5:0] loading_column=x[5:0]+6'd38; // x-90 mod 64
-    wire [1:0] message_bank=!loading_failed ? 2'd0 : loading_missing ? 2'd1 : 2'd2;
+    wire [1:0] message_bank=!show_loading ? 2'd3 : !loading_failed ? 2'd0 : loading_missing ? 2'd1 : 2'd2;
     wire [2:0] loading_row=y[2:0]+3'd2; // y-70 mod 8
     reg mask_enabled=0;
     reg [23:0] base_rgb=0;
     // ROM and base pixel capture on the same edge. The output mux retains
     // the existing one-clock RGB/control latency without a second stage.
     always @(posedge clk)begin
-        if(LOADING && show_loading)pixel_mask<=font_masks[{1'b1,message_bank,loading_row,loading_column}];
+        if(LOADING && (show_loading || in_warning_text))pixel_mask<=font_masks[{1'b1,message_bank,loading_row,loading_column}];
         else pixel_mask<=font_masks[{1'b0,ch,column,row}];
     end
     assign rgb=mask_enabled ? (pixel_mask[1] ? 24'hffffff : pixel_mask[0] ? 24'd0 : base_rgb) : base_rgb;
@@ -256,13 +274,13 @@ module gba_playtime_overlay #(parameter bit LOADING=0)(
     end
     always @(posedge clk)begin
         if(reset)begin
-            x<=0;y<=0;previous_de<=0;line_count<=0;show_loading<=0;
+            x<=0;y<=0;previous_de<=0;line_count<=0;show_loading<=0;show_warning<=0;warning_age<=0;
             base_rgb<=0;mask_enabled<=0;de<=0;skip<=0;hs<=0;vs<=0;
         end else begin
             de<=de_in;skip<=skip_in;hs<=hs_in;vs<=vs_in;
             // Blanking RGB carries APF scaler commands; recolor active pixels only.
-            base_rgb<=show_loading && de_in ? loading_rgb : rgb_in;
-            mask_enabled<=de_in && (show_loading ? in_loading_text :
+            base_rgb<=!de_in ? rgb_in : show_loading ? loading_rgb : in_warning_panel ? 24'hb00000 : rgb_in;
+            mask_enabled<=de_in && (show_loading ? in_loading_text : in_warning_text ? 1'b1 :
                 in_area && row<7 && line_enabled && (source_line!=0 || character<5));
             previous_de<=de_in;
             if(previous_de && !de_in)y<=y+1'b1;
@@ -277,6 +295,9 @@ module gba_playtime_overlay #(parameter bit LOADING=0)(
                 clock_valid<=wall_valid;wall<=wall_hhmm;session<=session_hhmm;total<=total_hhmm;
                 show_loading<=LOADING && loading;loading_failed<=LOADING && load_failed;
                 loading_missing<=LOADING && load_missing;
+                show_warning<=LOADING && !loading && save_failed && !warning_age[9];
+                if(!save_failed)warning_age<=0;
+                else if(!warning_age[9])warning_age<=warning_age+1'b1;
                 progress<=LOADING ? load_progress : 8'd0;
             end
         end

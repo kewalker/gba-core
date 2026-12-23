@@ -371,6 +371,8 @@ module gba_gamepak_save_scheduler #(
     input wire [2:0] result,
     output wire start,pending,reset_block,
     output reg restored=0,
+    // The last write did not reach the cartridge; drops at the next game save.
+    output wire write_failed,
     output wire [3:0] status
 );
     localparam integer TICK_BITS=$clog2(QUIET_TICKS+1);
@@ -378,6 +380,7 @@ module gba_gamepak_save_scheduler #(
     localparam [2:0] SUCCESS=1;
     reg [TICK_BITS-1:0] quiet=0;
     reg dirty=0,active=0,finished=0,failed=0,reset_tried=0,gave_up=0;
+    assign write_failed=failed;
     wire unsaved=!restored && (dirty || guest_write);
     wire settled=!failed && !guest_write && quiet==QUIET_TICKS;
     wire flush=reset_pending && !reset_tried && !gave_up;
