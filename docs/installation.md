@@ -18,7 +18,7 @@ See [Analogue's OS 2.0 notes](https://www.analogue.co/support/pocket/firmware/2.
    matching folders; do not replace or erase whole card directories. **Replacing
    `Saves` would delete your saves.** On a Mac, choose Merge, not Replace. Keep other
    cores and existing game/save data. The README, source information and license
-   files in the ZIP are documentation, not extra files to put in the core folder.
+   are in `Cores/BitBird.GBA/docs`.
 4. Put your 16,384-byte BIOS at `Assets/gba/common/gba_bios.bin`.
 5. Put uncompressed `.gba` or `.bin` games under `Assets/gba/common/`. Games up
    to 32 MiB are accepted. ZIP-compressed games and GB/GBC games are not supported

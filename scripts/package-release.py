@@ -58,20 +58,19 @@ def main():
             metadata = read(package / 'Cores/BitBird.GBA/core.json')
             metadata['core']['metadata']['url'] = args.repository_url.rstrip('/')
             (package / 'Cores/BitBird.GBA/core.json').write_text(json.dumps(metadata, indent=2) + '\n', encoding='utf-8')
+        # People extract the ZIP straight onto the card, so its root holds only
+        # the Pocket's own folders. The licence, notices and instructions go in
+        # the core's folder; build records stay in the source archive.
+        (package / 'README.md').unlink()
+        documents = package / 'Cores/BitBird.GBA/docs'
+        documents.mkdir()
         for name in ('LICENSE', 'LICENSE-SCOPE.md', 'THIRD_PARTY_NOTICES.md'):
-            shutil.copyfile(ROOT / name, package / name)
-        (package / 'docs').mkdir()
-        for name in ('installation.md', 'known-issues.md', 'build.md',
-                     'build-validation.md', 'build-validation-receipt.json', 'build-validation-20261104-receipt.json',
-                     'build-validation-wario-receipt.json', 'build-validation-0.1.2-receipt.json',
-                     'build-validation-0.2.0-receipt.json', 'build-validation-0.2.1-receipt.json',
-                     'build-validation-0.3.0-receipt.json', 'build-validation-0.3.1-receipt.json',
-                     'build-validation-0.4.0-receipt.json',
-                     'source-attribution-inventory.json'):
-            shutil.copyfile(ROOT / 'docs' / name, package / 'docs' / name)
-        shutil.copyfile(ROOT / 'docs/package-readme.md', package / 'README.md')
+            shutil.copyfile(ROOT / name, documents / name)
+        for name in ('installation.md', 'known-issues.md'):
+            shutil.copyfile(ROOT / 'docs' / name, documents / name)
+        shutil.copyfile(ROOT / 'docs/package-readme.md', documents / 'README.md')
         credits = (ROOT / 'README.md').read_text(encoding='utf-8-sig').split('## Credits and acknowledgements', 1)[1].split('## License', 1)[0]
-        (package / 'CREDITS.md').write_text('# Credits and acknowledgements\n' + credits, encoding='utf-8')
+        (documents / 'CREDITS.md').write_text('# Credits and acknowledgements\n' + credits, encoding='utf-8')
         (package / 'Assets/gba/common').mkdir(parents=True)
         source_name = f'BitBird.GBA_{version}-source.zip'
         source_description = f'''# Corresponding source
@@ -82,16 +81,15 @@ Source archive supplied beside this package: {source_name}
 
 The archive is an export of that exact source commit, including build scripts,
 constraints, third-party notices and installation/build documentation. See
-docs/build.md. The included image is from the full-feature Quartus build
-documented in docs/build-validation.md.
+docs/build.md in that archive. The included image is from the full-feature
+Quartus build documented in its docs/build-validation.md.
 '''
         source_description += ('\nSource repository: ' + args.repository_url + '\n') if args.repository_url else '\nNo source URL was supplied; use the matching source archive and recorded source commit.\n'
-        (package / 'SOURCE.md').write_text(source_description, encoding='utf-8')
+        (documents / 'SOURCE.md').write_text(source_description, encoding='utf-8')
         image = package / 'Cores/BitBird.GBA/bitstream.rbf_r'
         require(sha(image) == manifest['image_sha256'], 'FPGA image changed')
-        package_manifest = [{'path': f.relative_to(package).as_posix(), 'sha256': sha(f)}
-                            for f in sorted(package.rglob('*')) if f.is_file()]
-        (package / 'manifest.json').write_text(json.dumps(package_manifest, indent=2) + '\n', encoding='utf-8')
+        require({f.name for f in package.iterdir()} <= {'Assets', 'Cores', 'Platforms', 'Saves'},
+                'Only the Pocket folders may be in the package root')
         archive = out / f'BitBird.GBA_{version}.zip'
         with zipfile.ZipFile(archive, 'x', compression=zipfile.ZIP_DEFLATED) as z:
             z.writestr('Assets/gba/common/', b'')

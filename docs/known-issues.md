@@ -40,4 +40,4 @@
 - The link cable's reconnection after sleep or a Memory load passed
   simulation but has not been tested on hardware.
 
-See [validation](build-validation.md) for the build, simulation and hardware test scope.
+See [validation](https://github.com/kewalker/gba-core/blob/main/docs/build-validation.md) for the build, simulation and hardware test scope.

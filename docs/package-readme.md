@@ -10,7 +10,7 @@ On a Mac, choose Merge, not Replace.
 Place your own 16 KiB BIOS at Assets/gba/common/gba_bios.bin and uncompressed
 GBA games under Assets/gba/common. BIOS, games and saves are not included.
 
-See [installation and controls](docs/installation.md), [known limitations](docs/known-issues.md). Core identity is BitBird.GBA; logo EZ.
+See [installation and controls](installation.md), [known limitations](known-issues.md). Core identity is BitBird.GBA; logo EZ.
 Pocket OS 2.0+ is needed for the advertised LCD/CRT display-mode features.
 
 Hold X for fast-forward, or set it to Always on or Toggle with X in the core
