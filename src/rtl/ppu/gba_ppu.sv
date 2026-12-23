@@ -1376,6 +1376,16 @@ module gba_text_row_cache #(parameter integer FRAME_LINES=640,parameter COHERENT
             palette_index=cnt[7] ? colour : {attr[3:0],colour[3:0]};
     end
 `endif
+    // Map data for the tile being fetched. A configuration or row change on
+    // the same edge abandons the fetch and clears both valid bits, so loading
+    // these anyway is never seen; the wide comparison stays off their enables.
+    always_ff @(posedge clk) begin
+        if(reset)tile_base<=0;
+        else if(state==1 && wait_count==0) begin
+            attrs[slot]<={map_data[10],map_data[15:12]};
+            tile_base<={1'b0,cnt[3:2],13'b0}+{1'b0,fetched_offset};
+        end
+    end
     // No reset on the row data: valid bits hide it until all words arrive.
     // A narrow write port avoids a second staging row and wide bank muxes.
     always_ff @(posedge clk) begin
@@ -1414,7 +1424,7 @@ module gba_text_row_cache #(parameter integer FRAME_LINES=640,parameter COHERENT
 `ifndef GBK_SAVESTATE
             config_seen<=0;cached_sy<=0;wait_count<=0;
 `endif
-            slot<=0;half_index<=0;tile_base<=0;
+            slot<=0;half_index<=0;
             tags[0]<=0;tags[1]<=0;
         end else if(!enabled || config_seen!=row_config || cached_sy!=sy ||
                     (request_blank && !blank_seen)) begin
@@ -1452,8 +1462,6 @@ module gba_text_row_cache #(parameter integer FRAME_LINES=640,parameter COHERENT
                 1: if(wait_count!=0) wait_count<=wait_count-1'b1;
 `endif
                    else begin
-                       attrs[slot]<={map_data[10],map_data[15:12]};
-                       tile_base<={1'b0,cnt[3:2],13'b0}+{1'b0,fetched_offset};
                        half_index<=0;
 `ifndef GBK_SAVESTATE
                        wait_count<=SETTLE;

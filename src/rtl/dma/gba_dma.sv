@@ -17,6 +17,8 @@ module gba_dma (
     input  logic        vblank_trigger, hblank_trigger,
     input wire [1:0] fifo_request,
     input  logic        cfg_req,
+    // High only for a write to a DMA register (it implies cfg_req), so the
+    // read request's address decode stays off the counters' and latches' paths.
     input  logic        cfg_write,
     input  logic [31:0] cfg_addr,
     input  logic [31:0] cfg_wdata,
@@ -191,7 +193,7 @@ module gba_dma (
     assign programmed_dest_q = dest_written[latch_channel] ? latch_dest[latch_channel] : 28'd0;
     assign reload_count_q = reload_written[latch_channel] ? latch_reload[latch_channel] : 16'd0;
     // Register writes (only while idle, as before).
-    wire cfg_latch_write = !reset && !latch_state_window && cfg_req && cfg_write && hit && state == ST_IDLE;
+    wire cfg_latch_write = !reset && !latch_state_window && cfg_write && hit && state == ST_IDLE;
     logic source_we, dest_we, reload_we;
     logic [27:0] source_wdata, dest_wdata;
     logic [15:0] reload_wdata;
@@ -293,12 +295,12 @@ module gba_dma (
     wire [31:0] write_next_addr = write_next_channel==channel ? source_stepped : source[write_next_channel];
     wire [31:0] ready_addr = state==ST_READ ? dest[channel] : write_next_addr;
     // Starts from idle: an immediate-mode enable edge, else a trigger.
-    wire cfg_start = cfg_req && cfg_write && hit && cfg_offset>=8 && cfg_control_write && cfg_enable_rise &&
+    wire cfg_start = cfg_write && hit && cfg_offset>=8 && cfg_control_write && cfg_enable_rise &&
         cfg_control_value[13:12]==0;
     wire [1:0] cfg_start_channel = triggered_channel>=0 && triggered_channel<cfg_channel ? triggered_channel[1:0] : cfg_channel;
     wire [31:0] cfg_start_addr = cfg_start_channel==cfg_channel ?
         ({4'd0,programmed_source_q} & cfg_alignment) : source[cfg_start_channel];
-    wire cfg_access = cfg_req && cfg_write && hit;
+    wire cfg_access = cfg_write && hit;
     logic [31:0] addr_next;
     always_comb begin
         addr_next = addr_q;
@@ -381,7 +383,7 @@ module gba_dma (
             pending <= (pending | trigger_requests) & enabled;
             for (integer n=1;n<=2;n=n+1)
                 if (trigger_requests[n] && !pending[n]) fifo_remaining[n-1]<=4;
-            if (cfg_req && cfg_write && hit && state == ST_IDLE) begin
+            if (cfg_write && hit && state == ST_IDLE) begin
                 // Programming latches are separate from live addresses and
                 // count. Capture all three only on the Enable 0->1 edge.
                 // SAD, DAD and the CNT_L reload are written through the

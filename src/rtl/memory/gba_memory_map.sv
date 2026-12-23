@@ -1728,7 +1728,7 @@ module gba_memory_map #(
         .vblank_trigger(vblank_trigger),
         .hblank_trigger((NATIVE_TIMING ? display_hblank_edge : display_dot == 11'd674) && vcount < 160),
         .clk, .reset,
-        .cfg_req(cpu_io_write_now ? io_write_dma : (req && !write && hit_dma)), .cfg_write(cpu_io_write_now),
+        .cfg_req(cpu_io_write_now ? io_write_dma : (req && !write && hit_dma)), .cfg_write(io_write_dma),
         .cfg_addr(cpu_io_write_sel ? io_write_addr : pending_addr),
         .cfg_wdata(io_write_data), .cfg_size(io_write_size), .cfg_rdata(dma_cfg_rdata), .cfg_ready(dma_cfg_ready),
         .active(dma_active), .dma_req(dma_engine_req), .dma_write, .dma_size, .dma_addr,
