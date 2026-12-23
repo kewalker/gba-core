@@ -536,11 +536,15 @@ module arm7tdmi_core #(
     // Execution reads the current mode's SPSR by CPSR mode only; Memories
     // capture selects its SPSR words in state_rdata (a shared mux put the
     // state machine ahead of exception return and its register writes).
-    wire [31:0] current_spsr=cpsr[4:0]==5'h12 ? irq_spsr : cpsr[4:0]==5'h13 ? svc_spsr :
-        cpsr[4:0]==5'h1b ? und_spsr : cpsr[4:0]==5'h11 ? fiq_spsr : cpsr[4:0]==5'h17 ? abt_spsr : cpsr;
+    // An ARM7TDMI status register has only the four flags and the control
+    // byte. Bits 27:8 are not implemented: they are never stored, so they
+    // read as zero, and a Memory that holds some has them dropped.
+    localparam [31:0] PSR_BITS=32'hf00000ff;
+    wire [31:0] current_spsr=PSR_BITS & (cpsr[4:0]==5'h12 ? irq_spsr : cpsr[4:0]==5'h13 ? svc_spsr :
+        cpsr[4:0]==5'h1b ? und_spsr : cpsr[4:0]==5'h11 ? fiq_spsr : cpsr[4:0]==5'h17 ? abt_spsr : cpsr);
     wire [31:0] spsr_mask={{8{instr[19]}},{8{instr[18]}},{8{instr[17]}},{8{instr[16]}}};
     wire [31:0] updated_spsr=(current_spsr & ~spsr_mask) |
-        ((instr[25] ? msr_immediate : `GBK_RF_RAW_RM) & spsr_mask);
+        ((instr[25] ? msr_immediate : `GBK_RF_RAW_RM) & spsr_mask & PSR_BITS);
     task automatic return_exception(input [31:0] target,saved_sp,saved_lr);
         begin
             save_bank(saved_sp,saved_lr);
@@ -1985,13 +1989,13 @@ module arm7tdmi_core #(
                 restore_window[state_addr-6'd8]<=state_wdata;restore_window_pending[state_addr-6'd8]<=1;
             end else if(state_write && state_valid_now) case(state_addr)
                 6'd15:r[15]<=state_wdata;
-                6'd16:begin cpsr<=state_wdata;rf_bank_next=bank_code(state_wdata[4:0]);restore_flush<=1; end
+                6'd16:begin cpsr<=state_wdata & PSR_BITS;rf_bank_next=bank_code(state_wdata[4:0]);restore_flush<=1; end
                 6'd17:begin thumb<=state_wdata[0];irq_pending<=state_wdata[1];end
-                6'd22:svc_spsr<=state_wdata;
-                6'd25:irq_spsr<=state_wdata;
-                6'd28:und_spsr<=state_wdata;
-                6'd31:fiq_spsr<=state_wdata;
-                6'd34:abt_spsr<=state_wdata;
+                6'd22:svc_spsr<=state_wdata & PSR_BITS;
+                6'd25:irq_spsr<=state_wdata & PSR_BITS;
+                6'd28:und_spsr<=state_wdata & PSR_BITS;
+                6'd31:fiq_spsr<=state_wdata & PSR_BITS;
+                6'd34:abt_spsr<=state_wdata & PSR_BITS;
 `ifndef GBK_STATE_SERIAL
                 // The current mode's SP/LR came from words 13/14.
                 6'd18,6'd19,6'd20,6'd21,6'd23,6'd24,6'd26,6'd27,6'd29,6'd30,6'd32,6'd33:
