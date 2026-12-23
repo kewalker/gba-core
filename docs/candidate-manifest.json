@@ -438,7 +438,7 @@
     },
     {
       "path": "src/rtl/overlay/gba_playtime_host.sv",
-      "sha256": "90123013c77477c2a63ad2a67647d9a21af520dfd5215f88253afb7d9f1075c6",
+      "sha256": "5e40ccec9b5075d1481c357e7b99e04e906183fad084844f2e23389a581936eb",
       "kind": "qualified-source"
     },
     {

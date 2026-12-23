@@ -78,7 +78,9 @@ module gba_playtime_host #(parameter integer CLOCK_HZ=74250000, parameter RTC_PE
         end
         if(bridge_wr)begin
             case(bridge_addr)
-                32'h10000000:show<=setting_data[2:0]; // {total, session, clock}
+                32'h10000000:show[0]<=setting_data[0];
+                32'h10000004:show[1]<=setting_data[0];
+                32'h10000008:show[2]<=setting_data[0];
                 32'h1000000c:corner<=(setting_data<=32'd5) ? setting_data[2:0] : 3'd0;
                 default:begin end
             endcase
@@ -187,7 +189,9 @@ module gba_playtime_host #(parameter integer CLOCK_HZ=74250000, parameter RTC_PE
     always @(posedge clk)begin
         if(bridge_rd)begin
             case(bridge_addr)
-                32'h10000000:settings_rdata<={29'd0,show};
+                32'h10000000:settings_rdata<={31'd0,show[0]};
+                32'h10000004:settings_rdata<={31'd0,show[1]};
+                32'h10000008:settings_rdata<={31'd0,show[2]};
                 32'h1000000c:settings_rdata<={29'd0,corner};
                 default:settings_rdata<=0;
             endcase
