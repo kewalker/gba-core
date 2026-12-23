@@ -119,12 +119,20 @@ module gba_state_machine_job #(
         else if(virtual_offset<535304)begin copy_target=2;guest_region=13;section_begin=527112;end
         else begin copy_target=3;section_begin=535304;end
     end
+    // A restore visits register words 16-31 before 0-15, so the CPU has its
+    // mode (word 16) before R8-R14 (words 8-14) and needs no buffer to put
+    // them in that mode's bank. Both sides of the copy make the same swap;
+    // the image and the order of a capture do not change. The registers
+    // start 208 bytes into the staged image, so moving 64 bytes only steps
+    // staging address bits 8:6 by one.
+    wire swap_words=direction && copying && virtual_offset[19:7]==0;
+    wire [2:0] swapped_stage=virtual_offset[6] ? copy_stage_addr[8:6]-1'b1 : copy_stage_addr[8:6]+1'b1;
     always @*begin
         guest_target=copy_target;
         // Register payload begins at virtual zero. RTC is exactly four words
         // at virtual 535304 (low nibble 8), so its two-bit index needs no
         // full section subtraction/range chain before the RTC write enable.
-        guest_addr=copy_target==0 ? {12'd0,virtual_offset}>>2 :
+        guest_addr=copy_target==0 ? {12'd0,virtual_offset[19:7],virtual_offset[6]^swap_words,virtual_offset[5:0]}>>2 :
             copy_target==3 ? {30'd0,virtual_offset[3]^1'b1,virtual_offset[2]} :
             {guest_region,4'd0,section_offset_bytes};
         if(warming)begin guest_target=0;guest_addr=255;end
@@ -136,7 +144,7 @@ module gba_state_machine_job #(
     assign staging_valid=copying ? copy_stage_valid :
         validating ? val_read && !val_pending : phase==META_ISSUE;
     assign staging_write=copying ? copy_stage_write : !validating;
-    assign staging_addr=copying ? copy_stage_addr : validating ? val_addr : {24'd0,meta_index,2'b00};
+    assign staging_addr=copying ? {copy_stage_addr[31:9],swap_words ? swapped_stage : copy_stage_addr[8:6],copy_stage_addr[5:0]} : validating ? val_addr : {24'd0,meta_index,2'b00};
     assign staging_wdata=copying ? copy_stage_wdata : metadata;
     assign staging_response_ready=copying ? copy_stage_response_ready :
         validating ? val_pending : phase==META_WAIT;

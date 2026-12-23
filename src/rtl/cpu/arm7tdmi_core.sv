@@ -652,13 +652,7 @@ module arm7tdmi_core #(
         else state_register_access<=state_drained;
     end
     assign state_quiescent=state_drained && state_register_access;
-    // Hold the next Memories access while restored R8-R14 move into the
-    // restored mode's slots (see restore_window).
-    reg [31:0] restore_window[0:6];
-    reg [6:0] restore_window_pending;
-    reg restore_flush;
-    wire restore_flushing=restore_flush && restore_window_pending!=0;
-    wire state_valid_now=state_quiescent && state_addr<45 && !restore_flushing;
+    wire state_valid_now=state_quiescent && state_addr<45;
     // The read word is registered (state_rdata below); valid waits until
     // the address has been held for a clock, so it covers the registered
     // word. Writes and ring rotations use the live condition.
@@ -1970,7 +1964,6 @@ module arm7tdmi_core #(
             und_sp_bank<=0;und_lr_bank<=0;und_spsr<=0;
             fiq_sp_bank<=0;fiq_lr_bank<=0;fiq_spsr<=0;abt_sp_bank<=0;abt_lr_bank<=0;abt_spsr<=0;
 `ifdef GBK_SAVESTATE
-            restore_window_pending<=0;restore_flush<=0;
 `else
             for(integer n=0;n<5;n=n+1)begin user_high_bank[n]<=0;fiq_high_bank[n]<=0;end
 `endif
@@ -1982,14 +1975,12 @@ module arm7tdmi_core #(
             // is outstanding. The image validator must authorize restore first.
             // Feed restores through the existing destination mux/write enables.
             // A second general-register write network wastes logic and routing.
-            // R0-R7 do not depend on the mode. R8-R14 wait in restore_window
-            // until CPSR (word 16) is restored, then go to that mode's slots.
-            if(state_write && state_valid_now && state_addr<8)write_main_physical(5'(state_addr),state_wdata);
-            else if(state_write && state_valid_now && state_addr<15)begin
-                restore_window[state_addr-6'd8]<=state_wdata;restore_window_pending[state_addr-6'd8]<=1;
-            end else if(state_write && state_valid_now) case(state_addr)
+            // R8-R14 go to the restored mode's slots: a restore writes CPSR
+            // (word 16) before words 0-15 (see gba_state_machine_job).
+            if(state_write && state_valid_now && state_addr<15)write_main_physical(rf_rd_physical,state_wdata);
+            else if(state_write && state_valid_now) case(state_addr)
                 6'd15:r[15]<=state_wdata;
-                6'd16:begin cpsr<=state_wdata & PSR_BITS;rf_bank_next=bank_code(state_wdata[4:0]);restore_flush<=1; end
+                6'd16:begin cpsr<=state_wdata & PSR_BITS;rf_bank_next=bank_code(state_wdata[4:0]); end
                 6'd17:begin thumb<=state_wdata[0];irq_pending<=state_wdata[1];end
                 6'd22:svc_spsr<=state_wdata & PSR_BITS;
                 6'd25:irq_spsr<=state_wdata & PSR_BITS;
@@ -2013,14 +2004,6 @@ module arm7tdmi_core #(
             if(state_ring_rotate)
                 write_main_physical(rf_rd_physical,{state_restore ? state_wdata[0] : rf_rd_value[0],rf_rd_value[31:1]});
 `endif
-            // Move restored R8-R14 into the restored mode, one per clock.
-            if(restore_flushing)begin
-                for(integer k=6;k>=0;k=k-1)if(restore_window_pending[k])begin
-                    write_main_physical(physical_from_code(rf_bank,4'(8+k)),restore_window[k]);
-                end
-                for(integer k=0;k<7;k=k+1)if(restore_window_pending[k] &&
-                    (restore_window_pending&((7'd1<<k)-7'd1))==0)restore_window_pending[k]<=0;
-            end else if(restore_flush)restore_flush<=0;
 `endif
         end else if(!halted) begin
             if(!data_cycle)smc_done<=0;

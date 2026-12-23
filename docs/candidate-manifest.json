@@ -253,7 +253,7 @@
     },
     {
       "path": "src/rtl/cpu/arm7tdmi_core.sv",
-      "sha256": "adfe5998d1ac308cc6892beb57cd30463adf028bb9a7fa54d4bdafebd6219cd1",
+      "sha256": "424446c38bbc22b533990ad8ecccfc884e396684a0a261e45db87305bb5824f9",
       "kind": "qualified-source"
     },
     {
@@ -528,7 +528,7 @@
     },
     {
       "path": "src/rtl/state/gba_state_machine_job.sv",
-      "sha256": "5e05b2b81f1801cc7d6a323678c00eea9c8bad69edaa6bd06899b340682cef98",
+      "sha256": "2c9848d1615e296d36dab892eb61b1e9fdb29898cb69b7d8df9b191ab4f9d35f",
       "kind": "qualified-source"
     },
     {
