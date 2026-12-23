@@ -2405,12 +2405,16 @@ wire [23:0] gba_apf_rgb;
 wire gba_apf_de,gba_apf_skip,gba_apf_hs,gba_apf_vs;
 wire [23:0] gba_video_rgb_filtered;
 wire [31:0] gba_soft_colors_rdata;
+wire gba_screen_colors_on;
+wire [23:0] gba_out_rgb;
+wire gba_out_de,gba_out_skip,gba_out_hs,gba_out_vs;
 gba_soft_colors soft_colors(
     .host_clk(clk_74a),.video_clk(clk_core_12288),.video_reset(core_video_reset),
     .bridge_wr(bridge_wr),.bridge_rd(bridge_rd),.bridge_endian_little(bridge_endian_little),
     .bridge_addr(bridge_addr),.bridge_wr_data(bridge_wr_data),
-    .bridge_rdata(gba_soft_colors_rdata),.frame_start(gba_apf_vs),
-    .rgb_in(gba_video_rgb_raw),.rgb_out(gba_video_rgb_filtered));
+    .bridge_rdata(gba_soft_colors_rdata),.frame_start(gba_out_vs),
+    .rgb_in(gba_video_rgb_raw),.rgb_out(gba_video_rgb_filtered),
+    .screen_colors(gba_screen_colors_on));
 wire [31:0] gba_aspect_rdata;
 wire [2:0] gba_aspect_slot;
 wire gba_aspect_crop;
@@ -2426,9 +2430,12 @@ gba_apf_video_out video_output (
     .de_in(gba_video_de), .skip_in(gba_video_skip),
     .hs_region(gba_video_hs), .vs_region(gba_video_vs),
     .slot_request(gba_aspect_slot),
-    .rgb(gba_apf_rgb), .de(gba_apf_de), .skip(gba_apf_skip), .hs(gba_apf_hs), .vs(gba_apf_vs),
+    .rgb(gba_out_rgb), .de(gba_out_de), .skip(gba_out_skip), .hs(gba_out_hs), .vs(gba_out_vs),
     .crop(gba_aspect_crop)
 );
+gba_screen_colors screen_colors(.clk(clk_core_12288),.enable(gba_screen_colors_on),
+    .rgb_in(gba_out_rgb),.de_in(gba_out_de),.skip_in(gba_out_skip),.hs_in(gba_out_hs),.vs_in(gba_out_vs),
+    .rgb(gba_apf_rgb),.de(gba_apf_de),.skip(gba_apf_skip),.hs(gba_apf_hs),.vs(gba_apf_vs));
 wire gba_guest_stopped;
 `ifdef GBK_RTC_PERSISTENCE
 localparam GBA_RTC_PERSISTENCE=1;

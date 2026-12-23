@@ -103,7 +103,7 @@
     },
     {
       "path": "src/fpga/core/core_top.v",
-      "sha256": "330b9536cf47f62e0802f2c287125402875676f517c09ef1eb541062948e2cac",
+      "sha256": "752122288feb85baaabbdb21475fbe595f89baa59b3e9c72f3efa2ebc5c909a4",
       "kind": "qualified-source"
     },
     {
@@ -453,7 +453,7 @@
     },
     {
       "path": "src/rtl/ppu/gba_apf_video_out.sv",
-      "sha256": "0dc9342f3f6b2e35d679868aa46708cc51123aba6efa646e9f1623ab908a5e6a",
+      "sha256": "3ca10cb0aa26b38986a1063f21635dd90e3e7dc66d64f3ffac8a929c9c987bf0",
       "kind": "qualified-source"
     },
     {
