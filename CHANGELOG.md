@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.6.0 — 2026-12-23
+
+- **Cartridge clock (Play Cartridge)**: the game's clock now starts from the
+  cartridge's own clock chip, read once at launch, so in-game time matches
+  the Pocket's own cartridge mode. Seen with Pokémon Emerald across relaunches.
+  If the cartridge's clock battery is dead, BitBird keeps its own clock as
+  before (seen with Pokémon Ruby). The cartridge's clock is only read, never
+  written.
+- **Memories keep your newest save**: loading a Memory no longer replaces the
+  game's save with the older one stored in the Memory. Before, in a game
+  loaded from the SD card, loading an older Memory and quitting overwrote the
+  `.sav` with that older save. A save you make in the game after loading an
+  older Memory still replaces the newer one, as on a real cartridge.
+- **Fast-forward black screen**: fixed a black screen that could last until
+  reset after an area change with fast-forward on, seen in Golden Sun when
+  leaving a town. The game kept running underneath. Whether it happened
+  depended on the build.
+- **Reliability**: display settings now reach the video renderer through
+  synchronizers, and every synchronizer is built from ordinary registers, so
+  these signals no longer depend on how a build happens to be laid out.
+- **Accuracy**, from public GBA test suites: DMA to ROM, save or unused
+  addresses completes instead of stopping the game; DMA from addresses that
+  do not answer repeats the last value read; byte writes to palette, VRAM and
+  OAM behave as on a GBA; the top 32 KiB of VRAM mirrors the sprite area;
+  DMA can read OAM; one CPU instruction form reads the PC as +12.
+- **Link cable**: the link now reconnects after sleep or loading a Memory once
+  the game sets up the port again. This passed simulation but has not been
+  tested on hardware.
+
+If a cartridge fails to start ("bad header"), saves load wrongly or a save
+lands in `Saves/gba/BitBird.GBA/<CODE>-unsaved.sav`, clean the cartridge's
+contacts first: in testing, dirty contacts caused all three.
+
+Saves, settings, Memories and sidecars from 0.5.3 carry over unchanged.
+
 ## 0.5.3 — 2026-12-21
 
 - **Cartridge saves**: fixed saves never reaching some 128 KiB Flash

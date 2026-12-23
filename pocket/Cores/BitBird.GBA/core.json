@@ -9,8 +9,8 @@
       "description": "BitBird GBA: plays GBA cartridges and ROMs from the SD card.",
       "author": "BitBird",
       "url": "https://github.com/kewalker/gba-core",
-      "version": "0.5.3",
-      "date_release": "2026-12-21"
+      "version": "0.6.0",
+      "date_release": "2026-12-23"
     },
     "framework": {
       "target_product": "Analogue Pocket",

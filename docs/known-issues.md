@@ -1,4 +1,4 @@
-# Known limitations — 0.5.3
+# Known limitations — 0.6.0
 
 - Compatibility is supported by the reported hardware tests and development
   regressions, not an exhaustive all-games claim. CPU, video, audio and unusual
@@ -29,8 +29,15 @@
 - The portable build has been tested on Windows with Quartus Lite 18.1. Linux
   builds and a complete portable functional regression suite remain unverified.
 - Play Cartridge: Atmel 64 KiB Flash cartridges are played but
-  not written; their saves go to `<CODE>-unsaved.sav`. Cartridges with a clock
-  use BitBird's clock rather than the cartridge's, so in-game time can differ
-  from the Pocket's own cartridge mode.
+  not written; their saves go to `<CODE>-unsaved.sav`. A cartridge's clock is
+  read once at launch and never written, so a clock change made in the game
+  lasts only while BitBird keeps it and does not reach the cartridge.
+- Play Cartridge depends on clean cartridge contacts. Dirty contacts can stop
+  a cartridge starting, make a save read wrongly or make a write fail (the
+  save then goes to `<CODE>-unsaved.sav`); clean them before reporting a bug.
+- Loading a Memory keeps the game's current save. A save made in the game
+  after loading an older Memory replaces the newer one.
+- The link cable's reconnection after sleep or a Memory load passed
+  simulation but has not been tested on hardware.
 
 See [validation](build-validation.md) for the build, simulation and hardware test scope.

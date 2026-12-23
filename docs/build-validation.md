@@ -1,3 +1,44 @@
+# 0.6.0 full-feature rebuild
+
+Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with
+fitter seed 41. Minimum setup slack was +0.206 ns and minimum hold slack was
++0.085 ns, using 18,236 ALMs. All 27 physical audits passed. The bitstream is
+the hardware-tested development candidate. See the
+[0.6.0 build receipt](build-validation-0.6.0-receipt.json).
+
+Source changes from 0.5.3: the cartridge clock is read once at launch in Play
+Cartridge and set through the emulated clock's own checks; a Memory restore
+acknowledges save data without writing it; the VRAM render scheduler takes
+the background mode through a synchronizer; the render-clock text and sprite
+caches take display control through a two-stage synchronizer; shift-register
+recognition is off, so synchronizers stay in fabric registers; DMA, byte-store,
+VRAM mirror, OAM DMA and PC+12 accuracy fixes; the link reconnects when the
+game sets up the port. Seed 23 also met timing.
+
+Simulation: public GBA test suites (mGBA suite and jsmolka) for the accuracy
+fixes; the cartridge clock reader against the emulated S-3511; the save
+access and Memories machine benches with restores that keep save data; the
+VRAM slot cadence benches with the synchronized mode; Pocket text fetch
+benches with the same results before and after the synchronized display
+control; 302
+physical-cable multiplayer cases. A timing analysis with clock groups and
+false paths removed listed every cross-clock path: no synchronizer remains in
+a RAM shift register, and render-cache state no longer takes CPU- or
+video-clock control directly.
+
+On Pocket, the final image: Golden Sun left towns with fast-forward on
+without the black screen; Minish Cap, Metroid Fusion and Mother 3 played; a
+cartridge save and a Memory saved and loaded. The candidate before the
+clock-crossing fixes: Golden Sun left towns with fast-forward on, and in a
+game loaded from the SD card, loading an older Memory and quitting kept the
+newer save. Earlier candidates, before the render-scheduler, Memory and
+clock-crossing fixes: Pokemon Emerald's clock matched the Pocket's own
+cartridge mode across relaunches and its cartridge saved; Pokemon Ruby (dead
+clock battery) kept BitBird's clock; cartridge saves in Minish Cap, FireRed
+and Golden Sun; Wario Land 4, Final Fantasy I & II, Fire Emblem and Aria of
+Sorrow played; Memories, sleep/wake and fast-forward. The link reconnection
+after sleep was not tested on hardware.
+
 # 0.5.3 full-feature rebuild
 
 Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with
