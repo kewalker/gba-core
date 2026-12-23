@@ -1112,7 +1112,11 @@ module arm7tdmi_core #(
     // the Rd port.
     reg [3:0] block_next_q;
     wire [3:0] block_read_index=block_prime ? block_reg_index : block_next_q;
-    wire [31:0] block_read_value=block_read_index==15 ? r[15]+(block_thumb ? 32'd4 : 32'd12) :
+    // A stored PC is three instructions ahead, in STR as in STM. Thumb stores
+    // it only for an empty register list.
+    wire [31:0] stored_pc=r[15]+(thumb ? 32'd6 : 32'd12);
+    wire [31:0] store_value=shared_rs_index==15 ? stored_pc : e_rs_value;
+    wire [31:0] block_read_value=block_read_index==15 ? stored_pc :
         block_writeback && block_read_index==block_base_reg && block_first_reg!=block_base_reg ?
         block_final_base : `GBK_RF_BLOCK;
     assign bus_wdata  = swap_active ? swap_store : block_cycle ? block_wdata_q :
@@ -2621,14 +2625,15 @@ module arm7tdmi_core #(
                     debug_data_instr <= instr;
                     data_cycle <= 1'b1;
                     load_rd <= rd;
-                    store_data_q <= shared_raw_rs;
+                    store_data_q <= store_value;
                     data_load <= instr[20];
                     data_byte <= instr[7:4] == 4'b1101;
                     data_half <= (instr[7:4] == 4'b1011) || (instr[7:4] == 4'b1111);
                     data_signed <= (instr[7:4] == 4'b1101) || (instr[7:4] == 4'b1111);
                     data_thumb <= 1'b0;
                     data_pre <= instr[24];
-                    data_writeback <= !instr[24] || instr[21];
+                    // A load into its own base register keeps the loaded value.
+                    data_writeback <= (!instr[24] || instr[21]) && !(instr[20] && instr[19:16]==instr[15:12]);
                     // Timed stores write the base back at execute: nothing
                     // runs before the data cycle, whose address and data are
                     // registered. Base PC keeps the completion-time order.
@@ -2660,14 +2665,15 @@ module arm7tdmi_core #(
                     debug_data_instr <= instr;
                     data_cycle <= 1'b1;
                     load_rd <= rd;
-                    store_data_q <= shared_raw_rs;
+                    store_data_q <= store_value;
                     data_load <= instr[20];
                     data_byte <= instr[22];
                     data_half <= 1'b0;
                     data_signed <= 1'b0;
                     data_thumb <= 1'b0;
                     data_pre <= instr[24];
-                    data_writeback <= !instr[24] || instr[21];
+                    // A load into its own base register keeps the loaded value.
+                    data_writeback <= (!instr[24] || instr[21]) && !(instr[20] && instr[19:16]==instr[15:12]);
                     // Timed stores write the base back at execute: nothing
                     // runs before the data cycle, whose address and data are
                     // registered. Base PC keeps the completion-time order.
@@ -2894,7 +2900,7 @@ module arm7tdmi_core #(
         if(reset===1'b0 && block_cycle===1'b1 && block_next_q!==first_reg(block_remaining & ~(16'b1 << block_reg_index)))
             $fatal(1,"registered next block index %0d differs from %0d",block_next_q,first_reg(block_remaining & ~(16'b1 << block_reg_index)));
         if(reset===1'b0 && !halted && bus_valid===1'b1 && block_cycle===1'b1 && block_load===1'b0 && block_prime===1'b0 &&
-           block_wdata_q!==(block_reg_index==15 ? r[15]+(block_thumb ? 32'd4 : 32'd12) :
+           block_wdata_q!==(block_reg_index==15 ? r[15]+(block_thumb ? 32'd6 : 32'd12) :
                block_writeback && block_reg_index==block_base_reg && block_first_reg!=block_base_reg ? block_final_base :
                block_user_transfer ? sim_physical(physical_from_code(3'd0,block_reg_index)) : sim_logical(block_reg_index)))
             $fatal(1,"block store beat r%0d data %h differs from an in-beat read",block_reg_index,block_wdata_q);

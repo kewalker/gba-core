@@ -253,7 +253,7 @@
     },
     {
       "path": "src/rtl/cpu/arm7tdmi_core.sv",
-      "sha256": "424446c38bbc22b533990ad8ecccfc884e396684a0a261e45db87305bb5824f9",
+      "sha256": "57ca7bfcfbe6651bc10ab0bccd30c3fc8e0b25f0f702e23509b2d49ee6fa5722",
       "kind": "qualified-source"
     },
     {
