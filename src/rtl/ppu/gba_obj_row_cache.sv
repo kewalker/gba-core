@@ -27,9 +27,9 @@ module gba_obj_row_cache #(parameter EXTERNAL_OAM=0, WORD_READS=0, VIDEO_CDC=0, 
     localparam IDLE=0,CLEAR=1,ATTR=2,GEOMETRY=3,SAMPLE=4,
                WAIT_TILE=5,READ_PIXEL=6,WRITE_PIXEL=7,NEXT_OBJ=8,WAIT_OAM=9,WAIT_MATRIX=10,
                TILE_INDEX=11,TILE_ADDRESS=12,CHECK_TILE=13,AFFINE_MULT=14,AFFINE_SUM=15,AFFINE_CENTER=16,DECODE_SIZE=17;
-    // A compact safe encoding avoids the wide one-hot validity reduction on
-    // every next-state path. Illegal states still recover to IDLE.
-    (* syn_encoding="safe, sequential" *) reg [4:0] state;
+    // One bit per state keeps the state decode off every next-state path. No
+    // "safe" recovery logic is needed: each new line loads the whole state.
+    (* syn_encoding="one-hot" *) reg [4:0] state;
     reg [7:0] seen_y,target_y,clear_x;
     reg [6:0] object_index;
     reg [47:0] attributes;
@@ -323,6 +323,21 @@ module gba_obj_row_cache #(parameter EXTERNAL_OAM=0, WORD_READS=0, VIDEO_CDC=0, 
     wire [16:0] next_sample_addr=eight_bpp ? {3'b010,sample_tile[9:1],sample_y[2:0],sample_x[2:1]} :
         {3'b010,sample_tile,sample_y[2:0],sample_x[2]};
 
+    // The count matters only in the three waiting states, so every other state
+    // loads it freely for the wait that may follow. WAIT_TILE holds zero until
+    // its tagged response arrives.
+    always @(posedge clk) begin
+        if(state==WAIT_TILE)begin if(wait_count!=0)wait_count<=wait_count-1'b1;end
+        else if((state==WAIT_OAM || state==WAIT_MATRIX) && wait_count!=0)wait_count<=wait_count-1'b1;
+        else wait_count<=state==TILE_ADDRESS ? 4'd4 : state==CHECK_TILE ? 4'd14 : 4'd2;
+    end
+    // Only WRITE_PIXEL uses this colour, always after a hit or the last clock
+    // of WAIT_TILE. A miss loads a value here that the response replaces, so
+    // the hit comparison stays off its enable.
+    always @(posedge clk) begin
+        if(state==WAIT_TILE)sampled_index<=response_palette_index;
+        else if(state==TILE_INDEX || state==CHECK_TILE)sampled_index<=sample_palette_index;
+    end
     always @(posedge clk) begin
         if(render_reset) begin
             state<=IDLE;seen_y<=8'hff;target_y<=0;clear_x<=0;
@@ -353,24 +368,22 @@ module gba_obj_row_cache #(parameter EXTERNAL_OAM=0, WORD_READS=0, VIDEO_CDC=0, 
                 object_index<=0;state<=dispcnt[12] ? ATTR : IDLE;
             end else clear_x<=clear_x+1'b1;
             ATTR: begin
-                if(EXTERNAL_OAM) begin oam_addr<=object_index;wait_count<=2;state<=WAIT_OAM;end
+                if(EXTERNAL_OAM) begin oam_addr<=object_index;state<=WAIT_OAM;end
                 else begin attributes<=oam[object_index*48+:48];state<=DECODE_SIZE;end
             end
-            WAIT_OAM: if(wait_count!=0) wait_count<=wait_count-1'b1;
-                else begin
+            WAIT_OAM: if(wait_count==0) begin
                     attributes<=oam_data[47:0];
                     if(oam_data[8]) begin
                         oam_addr<={oam_data[29:25],2'd0};matrix_word<=0;
-                        wait_count<=2;state<=WAIT_MATRIX;
+                        state<=WAIT_MATRIX;
                     end else state<=DECODE_SIZE;
                 end
-            WAIT_MATRIX: if(wait_count!=0) wait_count<=wait_count-1'b1;
-                else begin
+            WAIT_MATRIX: if(wait_count==0) begin
 `ifndef GBK_FAST_FORWARD
                     matrix_cache[matrix_word*16+:16]<=oam_data[63:48];
 `endif
                     if(matrix_word==3) state<=DECODE_SIZE;
-                    else begin matrix_word<=matrix_word+1'b1;oam_addr<=oam_addr+1'b1;wait_count<=2;end
+                    else begin matrix_word<=matrix_word+1'b1;oam_addr<=oam_addr+1'b1;end
                 end
             DECODE_SIZE: if(!attributes[12] || mosaic_y_valid)begin
                 // Separate shape/size decoding from affine field expansion
@@ -464,7 +477,6 @@ module gba_obj_row_cache #(parameter EXTERNAL_OAM=0, WORD_READS=0, VIDEO_CDC=0, 
                 // Adjacent pixels usually share a fetched halfword. The
                 // destination RAM read has already settled since SAMPLE;
                 // neither address generation nor another read stage is needed.
-                sampled_index<=sample_palette_index;
                 state<=WRITE_PIXEL;
             end else begin sample_tile<=tile_number+row_tile;state<=TILE_ADDRESS;end
             TILE_ADDRESS: begin
@@ -474,15 +486,12 @@ module gba_obj_row_cache #(parameter EXTERNAL_OAM=0, WORD_READS=0, VIDEO_CDC=0, 
                 // A tagged word miss can issue now; no second address check
                 // or fixed settling interval is needed before the request.
                 if(TAGGED_READS && WORD_READS) begin
-                    tile_addr<=next_sample_addr;wait_count<=4;state<=WAIT_TILE;
+                    tile_addr<=next_sample_addr;state<=WAIT_TILE;
                 end else state<=CHECK_TILE;
             end
             CHECK_TILE: if(!cached_valid || !cached_address_hit) begin
-                tile_addr<=sample_addr;wait_count<=14;state<=WAIT_TILE;
-            end else begin
-                sampled_index<=sample_palette_index;
-                state<=READ_PIXEL;
-            end
+                tile_addr<=sample_addr;state<=WAIT_TILE;
+            end else state<=READ_PIXEL;
             WAIT_TILE: if(TAGGED_READS && WORD_READS ?
 `ifdef GBK_FAST_FORWARD
                     wait_count==0 && tile_word_valid && tile_word_addr==response_tag : wait_count==0) begin
@@ -496,14 +505,13 @@ module gba_obj_row_cache #(parameter EXTERNAL_OAM=0, WORD_READS=0, VIDEO_CDC=0, 
                         // Destination address has been held since SAMPLE,
                         // so the pixel RAM read is already settled. Capture
                         // this response's texel and proceed to its write.
-                        sampled_index<=response_palette_index;state<=WRITE_PIXEL;
+                        state<=WRITE_PIXEL;
                     end else state<=CHECK_TILE;
                 end
                 // The request address changes on entry. Four clocks exclude
                 // any response issued before that edge, including an old
                 // same-address word from before a completed texture write.
                 // After this minimum, wait for the exact tagged response.
-                else if(wait_count!=0) wait_count<=wait_count-1'b1;
             READ_PIXEL: state<=WRITE_PIXEL;
             WRITE_PIXEL: begin
                 local_x<=local_x+1'b1;screen_x<=screen_x+1'b1;
