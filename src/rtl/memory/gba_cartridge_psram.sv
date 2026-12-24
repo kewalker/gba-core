@@ -126,42 +126,56 @@ module gba_cartridge_psram #(
     localparam LINE_WORDS=PAIR_MODE ? 2 : 1;
     // Store only the tag bits above the index. At 2048 words this keeps
     // 8 KiB of data plus tags within nine M10Ks.
-    localparam VALID_GROUPS=(CACHE_WORDS+31)/32;
-    localparam VALID_GROUP_BITS=VALID_GROUPS>1 ? $clog2(VALID_GROUPS) : 1;
-    // Pack validity into flow-through RAM words instead of a large resettable
-    // register bank and decoder. Clear serially while reads bypass the cache.
-    (* ramstyle="MLAB, no_rw_check" *) reg [31:0] cache_valid_words[0:VALID_GROUPS-1];
+    localparam CACHE_LINES=CACHE_WORDS/LINE_WORDS;
+    localparam LINE_BITS=CACHE_LINES>1 ? $clog2(CACHE_LINES) : 1;
+    // Each word's valid bit is stored with it. Clear the lines one by one
+    // while reads bypass the cache.
     reg cache_clearing;
-    reg [VALID_GROUP_BITS-1:0] clear_group;
-    reg [31:0] cache_lookup_valid_word,accepted_valid_word;
+    reg [LINE_BITS-1:0] clear_line;
     reg accepted_cache_ready;
-    wire [31:0] lookup_valid_bits=cache_valid_words[lookup_index >> 5];
     // Retain an independent tag per word: unrelated words in adjacent
     // indices must coexist exactly as in the single-word cache.
-    localparam ENTRY_BITS=32+ROM_WORD_BITS-CACHE_BITS;
-    (* ramstyle="M10K, no_rw_check" *) reg [ENTRY_BITS*LINE_WORDS-1:0] cache_words[0:CACHE_WORDS/LINE_WORDS-1];
+    // An entry is {valid, tag, data}.
+    localparam TAG_BITS=ROM_WORD_BITS-CACHE_BITS;
+    localparam ENTRY_BITS=1+TAG_BITS+32;
+    (* ramstyle="M10K, no_rw_check" *) reg [ENTRY_BITS*LINE_WORDS-1:0] cache_words[0:CACHE_LINES-1];
     reg [ENTRY_BITS*LINE_WORDS-1:0] cache_lookup,accepted_line_data;
-    wire [ENTRY_BITS-33:0] lookup_tag;
+    wire [TAG_BITS-1:0] lookup_tag;
     wire [31:0] lookup_data;
+    wire cache_lookup_valid,sibling_valid;
+    wire [TAG_BITS-1:0] fill_tag=req_addr_hold[ROM_WORD_BITS+1:2+CACHE_BITS];
+    // Only one miss can be outstanding, so the line read for the lookup stays
+    // current until this fill; the fill preserves its other word.
+    wire cache_fill=ENABLE_WORD_CACHE && CACHE_WORDS>1 && resp_sync3!=resp_seen_cpu && allocate_request &&
+        accepted_cache_ready && accepted_epoch==epoch_seen && epoch_sync2==epoch_seen && !cache_clearing;
     // CPU-side state is released by the loader reset; bring it into cpu_clk.
     wire cpu_reset;
     gba_reset_sync cpu_reset_sync(.clk(cpu_clk),.reset_in(reset),.reset_out(cpu_reset));
     generate if(PAIR_MODE) begin : paired_cache
-        assign lookup_tag=req_addr_hold[2] ? cache_lookup[ENTRY_BITS+32+:ENTRY_BITS-32] : cache_lookup[32+:ENTRY_BITS-32];
+        assign lookup_tag=req_addr_hold[2] ? cache_lookup[ENTRY_BITS+32+:TAG_BITS] : cache_lookup[32+:TAG_BITS];
+        assign cache_lookup_valid=req_addr_hold[2] ? cache_lookup[2*ENTRY_BITS-1] : cache_lookup[ENTRY_BITS-1];
+        assign sibling_valid=req_addr_hold[2] ? cache_lookup[ENTRY_BITS-1] : cache_lookup[2*ENTRY_BITS-1];
+        // Clearing needs only the valid bits to be zero.
+        wire [ENTRY_BITS-1:0] fill_high=req_pair_hold || req_addr_hold[2] ?
+            {1'b1,fill_tag,resp_pair_high_sync2,resp_pair_low_sync2} : accepted_line_data[ENTRY_BITS+:ENTRY_BITS];
+        wire [ENTRY_BITS-1:0] fill_low=req_pair_hold || !req_addr_hold[2] ?
+            {1'b1,fill_tag,resp_high_sync2,resp_low_sync2} : accepted_line_data[0+:ENTRY_BITS];
         assign lookup_data=req_addr_hold[2] ? cache_lookup[ENTRY_BITS+:32] : cache_lookup[31:0];
         always_ff @(posedge cpu_clk)
-            if(resp_sync3!=resp_seen_cpu && allocate_request)
-                cache_words[fill_index >> 1]<={
-                    (req_pair_hold || req_addr_hold[2] ? {req_addr_hold[ROM_WORD_BITS+1:2+CACHE_BITS],resp_pair_high_sync2,resp_pair_low_sync2} : accepted_line_data[ENTRY_BITS+:ENTRY_BITS]),
-                    (req_pair_hold || !req_addr_hold[2] ? {req_addr_hold[ROM_WORD_BITS+1:2+CACHE_BITS],resp_high_sync2,resp_low_sync2} : accepted_line_data[0+:ENTRY_BITS])};
+            if(cache_clearing || cache_fill)
+                cache_words[cache_clearing ? clear_line : LINE_BITS'(fill_index >> 1)]<={
+                    fill_high[ENTRY_BITS-1] && !cache_clearing,fill_high[ENTRY_BITS-2:0],
+                    fill_low[ENTRY_BITS-1] && !cache_clearing,fill_low[ENTRY_BITS-2:0]};
     end else begin : single_cache
-        assign lookup_tag=cache_lookup[32+:ENTRY_BITS-32];
+        assign lookup_tag=cache_lookup[32+:TAG_BITS];
+        assign cache_lookup_valid=cache_lookup[ENTRY_BITS-1];
+        assign sibling_valid=0;
         assign lookup_data=cache_lookup[31:0];
         always_ff @(posedge cpu_clk)
-            if(resp_sync3!=resp_seen_cpu && allocate_request)
-                cache_words[fill_index]<={req_addr_hold[ROM_WORD_BITS+1:2+CACHE_BITS],resp_high_sync2,resp_low_sync2};
+            if(cache_clearing || cache_fill)
+                cache_words[cache_clearing ? clear_line : fill_index]<={!cache_clearing,fill_tag,resp_high_sync2,resp_low_sync2};
     end endgenerate
-    reg cache_lookup_valid,cache_pending;
+    reg cache_pending;
 `ifdef GBK_SAVESTATE
     assign state_cpu_idle=!cpu_waiting && !cache_pending && !cpu_req && !cache_clearing &&
         resp_sync3==resp_seen_cpu;
@@ -205,7 +219,7 @@ module gba_cartridge_psram #(
             .request_event(accepted_request),.retained_event(accepted_request && retained_match),
             .cache_hit_event(cache_pending && cache_match),.miss_event(profile_miss),
             .stream_miss_event(profile_miss && (cache_pending ? streaming_request : cpu_streaming)),
-            .pair_event(profile_miss && req_pair_hold && !(cache_pending && cache_lookup_valid_word[(fill_index & 31)^1])),
+            .pair_event(profile_miss && req_pair_hold && !(cache_pending && sibling_valid)),
             .lookup_wait(cache_pending),.miss_wait(cpu_waiting && !cache_pending),
             .physical_read(SDRAM_BACKEND ? sdram_physical_read : psram_read),
             .physical_active(SDRAM_BACKEND ? sdram_physical_active : read_inflight),.profile(debug_profile));
@@ -214,23 +228,14 @@ module gba_cartridge_psram #(
     end endgenerate
     always_ff @(posedge cpu_clk) begin
         cache_lookup <= cache_words[lookup_index >> PAIR_MODE];
-        cache_lookup_valid_word <= lookup_valid_bits;
-        cache_lookup_valid <= !cache_clearing && lookup_valid_bits[lookup_index & 31];
     end
     always_ff @(posedge cpu_clk) begin
         if(cpu_reset || epoch_sync2!=epoch_seen) begin
             cache_clearing<=1;
-            clear_group<=0;
+            clear_line<=0;
         end else if(cache_clearing) begin
-            cache_valid_words[clear_group]<=0;
-            if(clear_group==VALID_GROUPS-1) cache_clearing<=0;
-            else clear_group<=clear_group+1'b1;
-        end else if(ENABLE_WORD_CACHE && CACHE_WORDS>1 && resp_sync3!=resp_seen_cpu && allocate_request &&
-                    accepted_cache_ready && accepted_epoch==epoch_seen) begin
-            // Only one miss can be outstanding. The lookup's whole validity
-            // word stays current until this fill; preserve its other entries.
-            cache_valid_words[fill_index >> 5]<=accepted_valid_word |
-                ((req_pair_hold ? 32'd3 : 32'd1) << (req_pair_hold ? (fill_index & 30) : (fill_index & 31)));
+            if(clear_line==LINE_BITS'(CACHE_LINES-1)) cache_clearing<=0;
+            else clear_line<=clear_line+1'b1;
         end
     end
     // A new image begins at loader word zero. Cross that event separately
@@ -451,7 +456,7 @@ module gba_cartridge_psram #(
             cpu_waiting <= 1'b0;
             allocate_request <= 1'b1;
             cached_word_valid<=0;
-            cache_pending<=0;accepted_cache_ready<=0;accepted_valid_word<=0;
+            cache_pending<=0;accepted_cache_ready<=0;
             epoch_sync1<=0;epoch_sync2<=0;epoch_seen<=0;accepted_epoch<=0;
         end else begin
         cpu_ready <= 1'b0;
@@ -524,7 +529,6 @@ module gba_cartridge_psram #(
         end
         if(cache_pending) begin
             cache_pending<=0;
-            accepted_valid_word<=cache_lookup_valid_word;
             accepted_line_data<=cache_lookup;
             if(ENABLE_WORD_CACHE && cache_lookup_valid &&
                lookup_tag==req_addr_hold[ROM_WORD_BITS+1:2+CACHE_BITS] &&
@@ -534,9 +538,9 @@ module gba_cartridge_psram #(
                 cpu_waiting<=0;cached_word_valid<=1;
             end else begin
                 cached_word_valid<=0;
-                // Speculation may use an empty neighbour but must not evict
-                // an occupied word or reread an already cached neighbour.
-                if(PAIR_MODE && cache_lookup_valid_word[(fill_index & 31) ^ 1]) req_pair_hold<=0;
+                // The burst holds both words of the pair: keep both. A
+                // streaming request never sets req_pair_hold, so it cannot
+                // evict an occupied word.
                 // Empty slots remain useful for repeatedly copied graphics.
                 // A streaming miss only bypasses an occupied cache slot.
                 if(!cache_lookup_valid) allocate_request<=1;

@@ -684,8 +684,8 @@ module gba_system_top #(
 `endif
     generate
         if (EXTERNAL_CARTRIDGE) begin : external_cartridge
-            // 8 KiB ROM cache; native timing and physical read latency stay unchanged.
-            gba_cartridge_psram #(.CACHE_WORDS(2048),.PAIR_READS(1),.PROFILE_ROM(ROM_PROFILE),.FAST_READ_ISSUE(1),
+            // 32 KiB ROM cache; native timing and physical read latency stay unchanged.
+            gba_cartridge_psram #(.CACHE_WORDS(8192),.PAIR_READS(1),.PROFILE_ROM(ROM_PROFILE),.FAST_READ_ISSUE(1),
                 .READ_WAIT_CYCLES(ROM_READ_WAIT_CYCLES),.SDRAM_BACKEND(SDRAM_ROM),
                 .SDRAM_DIRECT_BURST(ROM_DIRECT_BURST),.SDRAM_FILL_NEIGHBOR(ROM_FILL_NEIGHBOR)) cartridge (
                 // APF loads the cartridge while the emulated CPU is held

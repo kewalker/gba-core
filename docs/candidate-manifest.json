@@ -283,7 +283,7 @@
     },
     {
       "path": "src/rtl/memory/gba_cartridge_psram.sv",
-      "sha256": "ccd4560462dabd2f3e44a1e0d5f3cee996bc38ba591a0a91f7d66425e8419c28",
+      "sha256": "9f43d7d493f627c2467c1f22cdb6dd3598653c8eba5a13b5a6fae884beb8d4b3",
       "kind": "qualified-source"
     },
     {
@@ -648,7 +648,7 @@
     },
     {
       "path": "src/rtl/top/gba_system_top.sv",
-      "sha256": "8f11f4578657ddcb8f928316b9395ef5072bc722c7f82c7b85dc740826813d1e",
+      "sha256": "ba61b2ff9de0b3743cb9a920dd3900ae11bd676c432d0c6f9d7a66697e855b95",
       "kind": "qualified-source"
     },
     {
