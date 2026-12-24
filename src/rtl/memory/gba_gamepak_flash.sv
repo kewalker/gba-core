@@ -11,6 +11,13 @@
 // F0 written twice, and waits again. A Sanyo LE26FV10N1TS read sooner can
 // return a wrong ID, and the save was then treated as an unsupported chip.
 //
+// Some reproduction cartridges hold SRAM although the ROM names a Flash chip,
+// and Flash commands are plain data writes there. Before the first command of
+// a pass the engine keeps the bytes at 5555 and 2AAA, sends the harmless reset
+// (AA, 55, F0) and reads both again. SRAM returns F0 and 55: both bytes are put
+// back, no command is sent, reads continue, and IDENTIFY reports ID 0, which
+// callers treat as an unsupported chip.
+//
 // Atmel AT29LV512 (ID 3D1F) has no erase: it writes whole 128-byte pages. The
 // caller programs all 128 bytes of a page in order. The first sends the unlock
 // (AA, 55, A0), the rest follow it directly, and the last waits
@@ -62,6 +69,9 @@ module gba_gamepak_flash #(
     wire linear=LINEAR_SAVE && linear_save;
     reg writing=0,compare_poll;
     reg exit_again=0,pause_done=0;
+    reg probing=0,probed=0,restoring=0,plain_sram=0,first_changed=0;
+    reg [7:0] kept_5555,kept_2aaa;
+    wire needs_bank=BANKED && large_chip && !plain_sram && (!bank_known || bank!=(BANKED && address[ADDRESS_BITS-1]));
     reg bus_active=0,read_strobe=0,write_strobe=0;
     reg previous_toggle;
     reg [7:0] manufacturer;
@@ -79,17 +89,26 @@ module gba_gamepak_flash #(
         if(!enable)begin
             phase<=IDLE;error<=0;bus_active<=0;read_strobe<=0;write_strobe<=0;
             bank_known<=0;banking<=0;
+            probing<=0;probed<=0;restoring<=0;plain_sram<=0;
         end
         else case(phase)
             IDLE:if(request)begin
                 job<=operation;held_address<=address;held_data<=write_data;
                 step<=paged && operation==PROGRAM && address[6:0]!=0 ? 3'd3 : 3'd0;
                 polls<=0;compare_poll<=0;error<=0;exit_again<=0;phase<=DECODE;
-                banking<=BANKED && large_chip && (!bank_known || bank!=(BANKED && address[ADDRESS_BITS-1]));
+                banking<=needs_bank;
+                probing<=!linear && !probed && (needs_bank || operation==IDENTIFY);
+                if(plain_sram && operation==IDENTIFY)begin chip_id<=0;done<=1;phase<=IDLE;end
             end
             DECODE:begin
                 pin_address<=job_address;pin_data<=job_data;writing<=0;
-                if(BANKED && banking)begin
+                if(probing)begin
+                    writing<=restoring || (step>=2 && step<=4);
+                    pin_address<=step==1 || step==3 || step==6 ? 16'h2aaa : 16'h5555;
+                    pin_data<=restoring ? (step==0 ? kept_5555 : kept_2aaa) :
+                        step==2 ? 8'haa : step==3 ? 8'h55 : 8'hf0;
+                end
+                else if(BANKED && banking)begin
                     writing<=1;
                     case(step)
                         0:begin pin_address<=16'h5555;pin_data<=8'haa;end
@@ -141,7 +160,28 @@ module gba_gamepak_flash #(
             RELEASE:if(ticks!=0)ticks<=ticks-1'b1;else phase<=RESULT;
             RESULT:begin
                 phase<=DECODE;
-                if(BANKED && banking)begin
+                if(probing)begin
+                    step<=step+1'b1;
+                    if(restoring)begin
+                        if(step==1)begin
+                            step<=0;probing<=0;restoring<=0;probed<=1;plain_sram<=1;banking<=0;
+                            if(job==IDENTIFY)begin chip_id<=0;phase<=IDLE;done<=1;end
+                        end
+                    end else case(step)
+                        0:kept_5555<=sample;
+                        1:kept_2aaa<=sample;
+                        // An Atmel chip needs its write cycle time after a reset.
+                        4:begin polls<=0;pause_done<=0;phase<=PAUSE;end
+                        5:first_changed<=sample==8'hf0;
+                        6:begin
+                            step<=0;
+                            if(first_changed && sample==8'h55 && {kept_5555,kept_2aaa}!=16'hf055)restoring<=1;
+                            else begin probing<=0;probed<=1;polls<=0;end
+                        end
+                        default:begin end
+                    endcase
+                end
+                else if(BANKED && banking)begin
                     if(step==3)begin step<=0;banking<=0;bank<=target_bank;bank_known<=1;end
                     else step<=step+1'b1;
                 end
