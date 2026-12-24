@@ -29,7 +29,9 @@ module gba_obj_row_cache #(parameter EXTERNAL_OAM=0, WORD_READS=0, VIDEO_CDC=0, 
                TILE_INDEX=11,TILE_ADDRESS=12,CHECK_TILE=13,AFFINE_MULT=14,AFFINE_SUM=15,AFFINE_CENTER=16,DECODE_SIZE=17;
     // One bit per state keeps the state decode off every next-state path. No
     // "safe" recovery logic is needed: each new line loads the whole state.
-    (* syn_encoding="one-hot" *) reg [4:0] state;
+    // Without clock enables a state depends only on the states that lead to it;
+    // a shared enable put the tile reply's tag comparison on all of them.
+    (* syn_encoding="one-hot", altera_attribute="-name AUTO_CLOCK_ENABLE_RECOGNITION OFF" *) reg [4:0] state;
     reg [7:0] seen_y,target_y,clear_x;
     reg [6:0] object_index;
     reg [47:0] attributes;
@@ -60,6 +62,7 @@ module gba_obj_row_cache #(parameter EXTERNAL_OAM=0, WORD_READS=0, VIDEO_CDC=0, 
     reg [9:0] sample_tile;
     reg [16:0] sample_addr;
     reg [3:0] wait_count;
+    reg wait_done; // wait_count==0, decided a clock early
     reg cached_valid;
     reg [16:0] cached_addr;
     reg [31:0] cached_data;
@@ -330,7 +333,12 @@ module gba_obj_row_cache #(parameter EXTERNAL_OAM=0, WORD_READS=0, VIDEO_CDC=0, 
         if(state==WAIT_TILE)begin if(wait_count!=0)wait_count<=wait_count-1'b1;end
         else if((state==WAIT_OAM || state==WAIT_MATRIX) && wait_count!=0)wait_count<=wait_count-1'b1;
         else wait_count<=state==TILE_ADDRESS ? 4'd4 : state==CHECK_TILE ? 4'd14 : 4'd2;
+        wait_done<=(state==WAIT_TILE && wait_count<=1) || ((state==WAIT_OAM || state==WAIT_MATRIX) && wait_count==1);
     end
+`ifdef GBK_SIM
+    always @(negedge clk) if(!render_reset && (state==WAIT_TILE || state==WAIT_OAM || state==WAIT_MATRIX) &&
+        wait_done!==(wait_count==0)) $fatal(1,"wait_done differs from the count");
+`endif
     // Only WRITE_PIXEL uses this colour, always after a hit or the last clock
     // of WAIT_TILE. A miss loads a value here that the response replaces, so
     // the hit comparison stays off its enable.
@@ -371,14 +379,14 @@ module gba_obj_row_cache #(parameter EXTERNAL_OAM=0, WORD_READS=0, VIDEO_CDC=0, 
                 if(EXTERNAL_OAM) begin oam_addr<=object_index;state<=WAIT_OAM;end
                 else begin attributes<=oam[object_index*48+:48];state<=DECODE_SIZE;end
             end
-            WAIT_OAM: if(wait_count==0) begin
+            WAIT_OAM: if(wait_done) begin
                     attributes<=oam_data[47:0];
                     if(oam_data[8]) begin
                         oam_addr<={oam_data[29:25],2'd0};matrix_word<=0;
                         state<=WAIT_MATRIX;
                     end else state<=DECODE_SIZE;
                 end
-            WAIT_MATRIX: if(wait_count==0) begin
+            WAIT_MATRIX: if(wait_done) begin
 `ifndef GBK_FAST_FORWARD
                     matrix_cache[matrix_word*16+:16]<=oam_data[63:48];
 `endif
@@ -494,9 +502,9 @@ module gba_obj_row_cache #(parameter EXTERNAL_OAM=0, WORD_READS=0, VIDEO_CDC=0, 
             end else state<=READ_PIXEL;
             WAIT_TILE: if(TAGGED_READS && WORD_READS ?
 `ifdef GBK_FAST_FORWARD
-                    wait_count==0 && tile_word_valid && tile_word_addr==response_tag : wait_count==0) begin
+                    wait_done && tile_word_valid && tile_word_addr==response_tag : wait_done) begin
 `else
-                    wait_count==0 && tile_word_valid && tile_word_addr==tile_addr[16:1] : wait_count==0) begin
+                    wait_done && tile_word_valid && tile_word_addr==tile_addr[16:1] : wait_done) begin
 `endif
                     cached_data<=WORD_READS ? tile_word_data : {16'd0,tile_data};cached_addr<=tile_addr;
                     cached_source_y<=sample_y;cached_source_word<=source_word;

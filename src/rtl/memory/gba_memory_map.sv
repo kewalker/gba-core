@@ -977,11 +977,16 @@ module gba_memory_map #(
     reg [31:0] display_copy_q;
     wire [4:0] display_copy_read=display_copy_addr[6:2];
     wire display_copy_write=display_io_write && display_io_addr[15:7]==0;
-    wire [4:0] display_copy_index=reset ? display_copy_clear : display_io_addr[6:2];
-    wire [3:0] display_copy_lanes=reset ? 4'hf : display_copy_write ? io_byteena : 4'h0;
-    wire [31:0] display_copy_data=reset ? 32'd0 : io_aligned;
+    // Written a clock after the registers: a read's address is at least two
+    // clocks behind the write it follows.
+    reg [4:0] display_copy_index;
+    reg [3:0] display_copy_lanes=0;
+    reg [31:0] display_copy_data;
     always_ff @(posedge clk) begin
         display_copy_clear<=display_copy_clear+1'b1;
+        display_copy_index<=reset ? display_copy_clear : display_io_addr[6:2];
+        display_copy_lanes<=reset ? 4'hf : display_copy_write ? io_byteena : 4'h0;
+        display_copy_data<=reset ? 32'd0 : io_aligned;
         if(display_copy_lanes[0])display_copy[display_copy_index][0]<=display_copy_data[7:0];
         if(display_copy_lanes[1])display_copy[display_copy_index][1]<=display_copy_data[15:8];
         if(display_copy_lanes[2])display_copy[display_copy_index][2]<=display_copy_data[23:16];
@@ -1008,8 +1013,8 @@ module gba_memory_map #(
     integer display_copy_cleared=0;
     always @(negedge clk) begin
         if(reset)display_copy_cleared<=display_copy_cleared+1;
-        else if(display_copy_cleared<32)display_copy_cleared<=0;
-        if(!reset && display_copy_cleared>=32 && (
+        else if(display_copy_cleared<34)display_copy_cleared<=0;
+        if(!reset && display_copy_cleared>=34 && display_copy_lanes==0 && (
             (display_copy[0]&32'hffff)!=={16'd0,ppu_dispcnt} || display_copy[2]!=={ppu_bg1cnt,ppu_bg0cnt} || display_copy[3]!=={ppu_bg3cnt,ppu_bg2cnt} ||
             (display_copy[4]&32'h01ff01ff)!=={7'd0,ppu_bg0vofs,7'd0,ppu_bg0hofs} || (display_copy[5]&32'h01ff01ff)!=={7'd0,ppu_bg1vofs,7'd0,ppu_bg1hofs} ||
             (display_copy[6]&32'h01ff01ff)!=={7'd0,ppu_bg2vofs,7'd0,ppu_bg2hofs} || (display_copy[7]&32'h01ff01ff)!=={7'd0,ppu_bg3vofs,7'd0,ppu_bg3hofs} ||

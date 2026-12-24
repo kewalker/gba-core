@@ -338,7 +338,7 @@
     },
     {
       "path": "src/rtl/memory/gba_memory_map.sv",
-      "sha256": "5f8759711742d87172beff2f45c6861071b0934a2f509d95e1f552fb7ef13539",
+      "sha256": "1fd5bbfe0ea488864ba7f433284712c93ab7a7aec13c39188b70fb7e1c4e193d",
       "kind": "qualified-source"
     },
     {
@@ -468,7 +468,7 @@
     },
     {
       "path": "src/rtl/ppu/gba_obj_row_cache.sv",
-      "sha256": "f62ed772e3dd76e3726246c054df49ee3244d99521daf821146c5c82d6f48b11",
+      "sha256": "817cd1c39b67fff8dfc6a6e5fab2d6f152d73ca6e8b98e121a6c1b6d8c774b9b",
       "kind": "qualified-source"
     },
     {
