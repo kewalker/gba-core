@@ -2043,11 +2043,9 @@ module gba_memory_map #(
             else if (hit_cart) read_state <= 3'd2;
             else if (hit_flash) read_state <= 4'd12;
             else if (hit_ewram && EXTERNAL_EWRAM) read_state <= 3'd4;
-`ifdef GBK_POCKET
-            else if (hit_bios) read_state <= 3'd5;
-`else
+            // The request edge clocks the BIOS address and its output has no
+            // register, so the word is ready for state 1.
             else if (hit_bios) read_state <= 3'd1;
-`endif
             else if (RENDER_SCHEDULER && hit_vram) read_state <= 3'd5;
 `ifdef GBK_POCKET
             else if (hit_iwram) begin
