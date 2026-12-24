@@ -132,7 +132,7 @@ module gba_timers #(parameter bit CYCLE_ENABLE=0) (
                     control[timer_index] <= updated_word[31:16];
                     if(!control[timer_index][7] && updated_word[23]) begin
                         count[timer_index] <= updated_word[15:0];
-                        prescale_count[timer_index] <= 0;
+                        prescale_count[timer_index] <= -16'd1; // counting starts a cycle later
                     end
                 end
             end

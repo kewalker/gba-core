@@ -3,7 +3,7 @@
 // 16.777216 / 61.44 MHz = 2048/7500 exactly.
 module gba_cycle_scheduler #(
     parameter integer TICK_NUMERATOR=2048,TICK_DENOMINATOR=7500,
-    parameter integer LOOKAHEAD=4,
+    parameter integer LOOKAHEAD=4,LAG=16,
     parameter bit REGION_PROFILE=0
 ) (
     input wire clk,reset,
@@ -11,9 +11,9 @@ module gba_cycle_scheduler #(
     // the next clock so the write keeps its place before that tick, as when
     // it completed in its request clock. The tick is postponed, not dropped.
     input wire tick_hold,
+    input wire cpu_halted,
 `ifdef GBK_FAST_FORWARD
     input wire fast_forward,
-    input wire cpu_halted,
     input wire [1:0] fast_forward_speed,
 `endif
 `ifdef GBK_SAVESTATE
@@ -35,7 +35,7 @@ module gba_cycle_scheduler #(
     input wire [31:0] dma_addr,
     input wire [1:0] dma_size,
     input wire [15:0] waitcnt,
-    output wire gba_tick,cpu_allow,dma_allow,
+    output wire gba_tick,cpu_allow,dma_allow,io_synced,
     output wire [287:0] profile
 );
     // Charge accounting runs one clock behind the CPU: its timing inputs
@@ -52,7 +52,7 @@ module gba_cycle_scheduler #(
     wire cpu_inflight=cpu_access_q || (cpu_exec_q && cpu_internal_cycles_q!=0);
     // One spare bit lets the phase run past the threshold while a tick is
     // postponed; it catches up on the following clocks.
-    localparam PHASE_BITS=$clog2(TICK_DENOMINATOR)+1;
+    localparam PHASE_BITS=$clog2(TICK_DENOMINATOR*(LAG+2));
     reg [PHASE_BITS-1:0] phase;
 `ifdef GBK_FAST_FORWARD
     // Shared fractional phase, unchanged physical clocks and guest charges.
@@ -84,8 +84,21 @@ module gba_cycle_scheduler #(
 `else
     wire tick_due=tick_due_next;
 `endif
-    assign gba_tick=tick_due && tick_hold!==1'b1;
-    wire tick_postponed=tick_due && tick_hold===1'b1;
+    // The CPU has used no time beyond this point yet: wait for its next
+    // charge, up to LAG ticks, instead of letting time pass without it.
+    // Max fast-forward has no fixed rate to catch up with, and its phase
+    // does not grow while a tick is held, so it never waits here.
+    // Both terms are decided a clock early (see below): this gates the
+    // enable of every guest counter.
+    reg debt_zero,lag_left;
+    wire behind=debt_zero && lag_left &&
+`ifdef GBK_FAST_FORWARD
+        !(fast_forward===1'b1 && fast_forward_speed===2'd2) &&
+`endif
+        (cpu_halted===1'b0 || dma_active);
+    assign gba_tick=tick_due && tick_hold!==1'b1 && !behind;
+    wire tick_postponed=tick_due && !gba_tick;
+    assign io_synced=debt_zero && !cpu_inflight && !stage_b_valid;
     reg [5:0] pending_cpu_charge,pending_dma_charge;
     wire [12:0] accounted_debt={1'b0,debt}+pending_cpu_charge+pending_dma_charge;
     // Execution credit is decided one clock early from the next clock's
@@ -212,6 +225,23 @@ module gba_cycle_scheduler #(
         (dma_access || (dma_active && !dma_previous) ? 14'd1 : 14'd0)+14'd1;
 `endif
     always @(posedge clk) allow_q<=reset || next_lookahead<LOOKAHEAD;
+    // debt_zero is accounted_debt==0, from this clock's inputs to that sum.
+    wire charges_zero=pending_cpu_charge==0 && pending_dma_charge==0;
+    wire debt_is_one=(debt==1 && charges_zero) ||
+        (debt==0 && ((pending_cpu_charge==1 && pending_dma_charge==0) || (pending_cpu_charge==0 && pending_dma_charge==1)));
+    always @(posedge clk)
+        if(reset) debt_zero<=1;
+`ifdef GBK_SAVESTATE
+        else if(state_frozen) debt_zero<=debt==0 && charges_zero;
+`endif
+        else debt_zero<=((debt==0 && charges_zero) || (gba_tick && debt_is_one)) && cpu_charge==0 && dma_charge==0;
+`ifdef GBK_SIM
+    always @(posedge clk) if(!reset
+`ifdef GBK_SAVESTATE
+        && !state_frozen
+`endif
+        && debt_zero!=(accounted_debt==0)) $fatal(1,"debt_zero disagrees with the accounted debt");
+`endif
     reg [31:0] native_cycles,cpu_cycles,dma_cycles,missing_cycles,instructions;
     reg [31:0] cpu_wait_clocks,throttle_clocks,dma_wait_clocks;
     reg [31:0] missing_bios,missing_ewram,missing_iwram,missing_cart;
@@ -278,6 +308,7 @@ module gba_cycle_scheduler #(
         end
     end
     reg [PHASE_BITS-1:0] phase_next;
+    always @(posedge clk) lag_left<=phase_next<PHASE_BITS'(TICK_DENOMINATOR*LAG);
     always @* begin
         phase_next=phase;
         if(reset) phase_next=0;
@@ -377,6 +408,9 @@ module gba_cycle_scheduler #(
                 cpu_history_valid<=1;cpu_next<=cpu_addr_q+(access_size==2 ? 4 : access_size==1 ? 2 : 1);
                 cpu_previous_write<=cpu_write_q;
             end
+            // With prefetch off, an internal cycle ends the ROM burst: the
+            // next opcode fetch is nonsequential.
+            if(cpu_exec_q && cpu_internal_cycles_q!=0 && !waitcnt[14]) cpu_history_valid<=0;
             if(dma_active) cpu_history_valid<=0;
             if(!dma_active) begin dma_read_valid<=0;dma_write_valid<=0;end
             else if(dma_access) begin

@@ -59,6 +59,7 @@ module gba_memory_map #(
     // A registered CPU I/O write lands this clock; the scheduler postpones
     // its guest tick to keep the write before that tick.
     output wire io_tick_hold,
+    input wire io_synced,
     output wire dma_timing_active,dma_timing_access,dma_timing_write,
     output wire [31:0] dma_timing_addr,
     output wire [1:0] dma_timing_size,
@@ -389,7 +390,7 @@ module gba_memory_map #(
     reg [31:0] native_cpu_response_data;
 `endif
 `ifdef GBK_SAVESTATE
-    assign state_transactions_idle=read_state==0 && !io_write_pending && !cart_port_busy && !ewram_port_busy &&
+    assign state_transactions_idle=read_state==0 && !io_write_pending && timer_write_wait==0 && !cart_port_busy && !ewram_port_busy &&
         !cart_cpu_response_valid && !cart_dma_response_valid &&
 `ifdef GBK_GAMEPAK_NATIVE_BUS
         !native_cpu_response_valid &&
@@ -1035,7 +1036,7 @@ module gba_memory_map #(
     always_ff @(posedge clk) begin
         if(reset) io_write_pending<=0;
         else if(io_write_now) io_write_pending<=0;
-        else if(!io_write_pending && cpu_io_write_request) begin
+        else if(!io_write_pending && cpu_io_write_request && io_synced && timer_write_wait==0) begin
             io_write_pending<=1;io_write_from_dma<=0;io_write_addr<=addr;io_write_data<=wdata;io_write_size<=size;
         end else if(!io_write_pending && dma_io_write_request) begin
             io_write_pending<=1;io_write_from_dma<=1;io_write_addr<=dma_addr;io_write_data<=dma_wdata;io_write_size<=dma_size;
@@ -1044,6 +1045,16 @@ module gba_memory_map #(
     always_ff @(posedge clk) begin
         if(reset || dma_req) dma_io_write_landed<=0;
         else if(io_write_now && io_write_from_dma) dma_io_write_landed<=1;
+    end
+    // Timer registers change two cycles after the write. The registered
+    // write keeps its value until the next one, which cannot be captured
+    // before this one is done.
+    reg [1:0] timer_write_wait;
+    wire timer_write_now=timer_write_wait!=0 && ((timer_write_wait==1 && peripheral_tick) || cpu_io_write_request);
+    always_ff @(posedge clk) begin
+        if(reset || timer_write_now) timer_write_wait<=0;
+        else if(io_write_timer) timer_write_wait<=2;
+        else if(timer_write_wait!=0 && peripheral_tick) timer_write_wait<=timer_write_wait-1'b1;
     end
     wire io_write_timer=cpu_io_write_now && io_write_addr[15:0]>=16'h0100 && io_write_addr[15:0]<=16'h010F;
     wire io_write_interrupt=cpu_io_write_now && ((io_write_addr[15:2]==(16'h0200 >> 2)) ||
@@ -1676,10 +1687,10 @@ module gba_memory_map #(
         .cycle_enable(peripheral_tick),
         // A registered write selects its own request, so the live read
         // request does not reach the register write logic.
-        .req(cpu_io_write_now ? io_write_timer : (req && !write && hit_timer && !dma_active)), .write(cpu_io_write_now),
+        .req(timer_write_now || (req && !write && hit_timer && !dma_active)), .write(timer_write_now),
         // Writes use the registered write; reads are sampled in read state
         // 1, when pending_addr holds the request address.
-        .addr(cpu_io_write_sel ? io_write_addr : pending_addr), .wdata(io_write_data),
+        .addr(timer_write_now ? io_write_addr : pending_addr), .wdata(io_write_data),
         .size(io_write_size), .rdata(timer_rdata), .ready(timer_ready), .irq(timer_irq),
         .overflow_pulse(timer_overflow)
     );
@@ -1698,6 +1709,13 @@ module gba_memory_map #(
                  addr[14:2] == 13'h1ffe)
             runtime_bios_flags_seen <= runtime_bios_flags_seen | rdata;
     end
+    // The CPU sees an interrupt request three cycles after it is raised.
+    wire irq_request;
+    reg [2:0] irq_delay;
+    always_ff @(posedge clk)
+        if(reset || !irq_request) irq_delay<=0;
+        else if(gba_tick) irq_delay<={irq_delay[1:0],1'b1};
+    assign irq=irq_request && irq_delay[2];
     gba_interrupts interrupts (
 `ifdef GBK_SAVESTATE
         .state_hold,.state_write(state_reg_write && state_reg_addr[15:8]==4 && state_reg_addr[7:0]<2),
@@ -1710,7 +1728,7 @@ module gba_memory_map #(
         .debug_ie_if(runtime_ie_if), .debug_ime(runtime_ime),
         .vblank_irq, .hblank_irq, .vcount_irq, .timer_irq, .dma_irq(dma_completion_irq),
         .keypad_irq,.serial_irq,.gamepak_irq(cartridge_irq && rtc_enable_sync[1]),.stop_wake,
-        .rdata(interrupt_rdata), .ready(interrupt_ready), .irq(irq), .halt_wake(halt_wake)
+        .rdata(interrupt_rdata), .ready(interrupt_ready), .irq(irq_request), .halt_wake(halt_wake)
     );
 
     gba_dma dma (
@@ -1898,6 +1916,8 @@ module gba_memory_map #(
             // Wave RAM is a synchronous RAM addressed from pending_addr:
             // give it this clock, then capture in state 1.
             read_state <= 3'd1;
+        end else if (read_state == 3'd1 && pending_addr[31:24]==8'h04 && (!io_synced || timer_write_now)) begin
+            // Read a register at the CPU's exact time, not ahead of it.
         end else if (read_state == 3'd1) begin
             if (pending_addr[31:24] == 8'h00)       response_rdata <= bios_rdata;
             else if (pending_addr[31:24] == 8'h02)  response_rdata <= ewram[pending_addr[17:2]];

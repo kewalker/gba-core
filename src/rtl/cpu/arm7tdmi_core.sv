@@ -1840,7 +1840,7 @@ module arm7tdmi_core #(
         rshift_q<=thumb ? shift_arm(`GBK_RF_THUMB_RD,`GBK_RF_THUMB_RS[7:0],{thumb_instr[8],thumb_instr[6]},1'b1,cpsr[29]) :
             shift_arm(arm_rm_value,arm_register_shift_now,instr[6:5],1'b1,cpsr[29]);
 `endif
-        multiply_cycles_thumb_q<=multiply_cycles(`GBK_RF_THUMB_RS,1'b1);
+        multiply_cycles_thumb_q<=multiply_cycles(`GBK_RF_THUMB_RD,1'b1);
         multiply_cycles_long_q<=multiply_cycles(`GBK_RF_RAW_RS,instr[22]);
         multiply_cycles_short_q<=multiply_cycles(`GBK_RF_RAW_RS,1'b1);
     end
