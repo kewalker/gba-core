@@ -2829,7 +2829,10 @@ module arm7tdmi_core #(
             data_signed <= 1'b0;
         end
         end
-        if(exec_pending && !halted)begin
+        // The write-back stage holds the retired result for one clock only, so
+        // take it even when the CPU is paused on that clock (the end of
+        // fast-forward pauses it anywhere).
+        if(exec_pending)begin
             if(hz_rm)begin fetched_rm_value<=e_rm_value;hz_rm<=0;end
             if(hz_rn)begin fetched_rn_value<=e_rn_value;hz_rn<=0;end
             if(hz_rs)begin fetched_rs_value<=e_rs_value;hz_rs<=0;end
