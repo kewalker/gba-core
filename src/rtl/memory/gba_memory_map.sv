@@ -1715,7 +1715,7 @@ module gba_memory_map #(
     reg [2:0] irq_delay;
     always_ff @(posedge clk)
         if(reset || !irq_request) irq_delay<=0;
-        else if(gba_tick) irq_delay<={irq_delay[1:0],1'b1};
+        else if(!FAST_CPU || gba_tick) irq_delay<={irq_delay[1:0],1'b1};
     assign irq=irq_request && irq_delay[2];
     gba_interrupts interrupts (
 `ifdef GBK_SAVESTATE
