@@ -518,7 +518,7 @@
     },
     {
       "path": "src/rtl/state/gba_state_machine.sv",
-      "sha256": "1872d937c7ad06ab64195ce956004642f6b233fefc4a2cdb384eb769447b91d2",
+      "sha256": "b445abc2707d9a2b386455fb4c47ddb9494065195835e0216d83e5002c95e674",
       "kind": "qualified-source"
     },
     {

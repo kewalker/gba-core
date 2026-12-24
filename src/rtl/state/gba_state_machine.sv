@@ -56,18 +56,24 @@ module gba_state_machine #(
     wire freeze_start,freeze_finish,frozen,freeze_done,freeze_request,cpu_hold,domain_frozen;
     wire [2:0] freeze_error;
     wire prepare_hold,freeze_needs_prepare;
+    // Idle is a deep function of guest-clock state. Register it there: a
+    // glitch caught by the synchronizer would read as idle for one host clock,
+    // and the freeze would then report that the guest had moved.
+    wire guest_idle=state_cpu_quiescent && state_dma_quiescent && guest_transactions_idle;
+    reg guest_idle_q=0;
+    always @(posedge guest_clk) guest_idle_q<=!guest_reset && guest_idle;
     (* altera_attribute="-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
         reg [2:0] quiescent_sync=0;
     always @(posedge host_clk)begin
         if(reset)quiescent_sync<=0;
-        else quiescent_sync<={quiescent_sync[1:0],state_cpu_quiescent && state_dma_quiescent && guest_transactions_idle};
+        else quiescent_sync<={quiescent_sync[1:0],guest_idle_q};
     end
     gba_state_freeze #(.DOMAINS(1),.TIMEOUT_CYCLES(TIMEOUT_CYCLES)) freeze(
         .clk(host_clk),.reset,.start(freeze_start),.finish(freeze_finish),.cancel(1'b0),
         .cpu_quiescent(quiescent_sync[2]),.transactions_drained(quiescent_sync[2]),.resume_ready,
         .domain_frozen,.cpu_hold,.drain_request(),.freeze_request,.frozen,.busy(),.prepare_required(freeze_needs_prepare),.done(freeze_done),.error_code(freeze_error));
     gba_state_freeze_domain domain(.clk(guest_clk),.reset(guest_reset),.request(freeze_request),
-        .idle(state_cpu_quiescent && state_dma_quiescent && guest_transactions_idle),
+        .idle(guest_idle),
         .hold_request(cpu_hold),.frozen(domain_frozen),.execution_hold(state_hold),.prepare_hold);
     assign state_cpu_request=prepare_hold;
     assign state_dma_request=prepare_hold;
