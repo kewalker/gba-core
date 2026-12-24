@@ -21,7 +21,9 @@ module gba_timers #(parameter bit CYCLE_ENABLE=0) (
     output logic [31:0] rdata,
     output logic        ready,
     output logic [3:0]  irq,
-    output wire [3:0] overflow_pulse
+    output wire [3:0] overflow_pulse,
+    // An enabled timer interrupt is due within about 32 cycles.
+    output reg irq_soon
 );
     logic [15:0] reload [0:3];
     logic [15:0] count  [0:3];
@@ -63,12 +65,25 @@ module gba_timers #(parameter bit CYCLE_ENABLE=0) (
         ((size == 2'b10 ? wdata : wdata << (addr[1:0]*8)) & write_mask);
     wire [3:0] tick, overflow;
     assign overflow_pulse = overflow;
+    // The hardware prescaler is one divider that never stops. Each timer keeps
+    // its own count, for Memories, but takes it from the divider's phase.
+    reg [9:0] divider;
+    wire [9:0] divider_next=divider+(!CYCLE_ENABLE || cycle_enable);
+    always_ff @(posedge clk) divider<=reset ? 10'd0 : divider_next;
+    wire [9:0] divider_phase=divider_next & {{2{updated_word[17]&updated_word[16]}},{2{updated_word[17]}},6'h3f};
+    wire [3:0] near;
+    always_ff @(posedge clk)
+        irq_soon<=!reset && |(near & {control[3][6],control[2][6],control[1][6],control[0][6]});
     genvar t;
     generate for(t=0;t<4;t=t+1) begin : timer_ticks
         wire prescale_tick = prescale_count[t] == ((control[t][1:0] == 0) ? 16'd0 :
             (control[t][1:0] == 1) ? 16'd63 : (control[t][1:0] == 2) ? 16'd255 : 16'd1023);
         if(t==0) assign tick[t] = control[t][7] && (!CYCLE_ENABLE || cycle_enable) && prescale_tick;
         else assign tick[t] = control[t][7] && (!CYCLE_ENABLE || cycle_enable) && (control[t][2] ? overflow[t-1] : prescale_tick);
+        wire near_tick=(control[t][1:0] == 0) ? &count[t][15:5] : &count[t] &&
+            ((control[t][1:0] == 1) ? prescale_count[t][5] : (control[t][1:0] == 2) ? &prescale_count[t][7:5] : &prescale_count[t][9:5]);
+        if(t==0) assign near[t] = control[t][7] && near_tick;
+        else assign near[t] = control[t][7] && (control[t][2] ? &count[t] && near[t-1] : near_tick);
         assign overflow[t] = tick[t] && count[t] == 16'hffff
 `ifdef GBK_SAVESTATE
             && !state_frozen
@@ -132,8 +147,10 @@ module gba_timers #(parameter bit CYCLE_ENABLE=0) (
                     control[timer_index] <= updated_word[31:16];
                     if(!control[timer_index][7] && updated_word[23]) begin
                         count[timer_index] <= updated_word[15:0];
-                        prescale_count[timer_index] <= -16'd1; // counting starts a cycle later
                     end
+                    // Without a prescaler, counting starts a cycle later.
+                    prescale_count[timer_index] <= updated_word[17:16]!=0 ? {6'd0,divider_phase} :
+                        {16{!control[timer_index][7] && updated_word[23]}};
                 end
             end
         end

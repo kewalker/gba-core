@@ -11,6 +11,8 @@ module gba_cycle_scheduler #(
     // the next clock so the write keeps its place before that tick, as when
     // it completed in its request clock. The tick is postponed, not dropped.
     input wire tick_hold,
+    // A timer interrupt is near: a CPU far ahead would take it late.
+    input wire irq_soon,
     input wire cpu_halted,
 `ifdef GBK_FAST_FORWARD
     input wire fast_forward,
@@ -224,7 +226,7 @@ module gba_cycle_scheduler #(
     wire [13:0] next_lookahead=(next_debt>4095 ? 14'd4095 : {1'b0,next_debt})+cpu_charge+
         (dma_access || (dma_active && !dma_previous) ? 14'd1 : 14'd0)+14'd1;
 `endif
-    always @(posedge clk) allow_q<=reset || next_lookahead<LOOKAHEAD;
+    always @(posedge clk) allow_q<=reset || next_lookahead<2 || (next_lookahead<LOOKAHEAD && irq_soon!==1'b1);
     // debt_zero is accounted_debt==0, from this clock's inputs to that sum.
     wire charges_zero=pending_cpu_charge==0 && pending_dma_charge==0;
     wire debt_is_one=(debt==1 && charges_zero) ||

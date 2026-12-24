@@ -59,7 +59,8 @@ module gba_memory_map #(
     // A registered CPU I/O write lands this clock; the scheduler postpones
     // its guest tick to keep the write before that tick.
     output wire io_tick_hold,
-    input wire io_synced,
+    input wire io_synced, // unconnected in benches without a scheduler
+    output wire irq_soon,
     output wire dma_timing_active,dma_timing_access,dma_timing_write,
     output wire [31:0] dma_timing_addr,
     output wire [1:0] dma_timing_size,
@@ -1036,7 +1037,7 @@ module gba_memory_map #(
     always_ff @(posedge clk) begin
         if(reset) io_write_pending<=0;
         else if(io_write_now) io_write_pending<=0;
-        else if(!io_write_pending && cpu_io_write_request && io_synced && timer_write_wait==0) begin
+        else if(!io_write_pending && cpu_io_write_request && io_synced!==1'b0 && timer_write_wait==0) begin
             io_write_pending<=1;io_write_from_dma<=0;io_write_addr<=addr;io_write_data<=wdata;io_write_size<=size;
         end else if(!io_write_pending && dma_io_write_request) begin
             io_write_pending<=1;io_write_from_dma<=1;io_write_addr<=dma_addr;io_write_data<=dma_wdata;io_write_size<=dma_size;
@@ -1692,7 +1693,7 @@ module gba_memory_map #(
         // 1, when pending_addr holds the request address.
         .addr(timer_write_now ? io_write_addr : pending_addr), .wdata(io_write_data),
         .size(io_write_size), .rdata(timer_rdata), .ready(timer_ready), .irq(timer_irq),
-        .overflow_pulse(timer_overflow)
+        .overflow_pulse(timer_overflow),.irq_soon
     );
 
     logic [31:0] runtime_ie_if;
@@ -1916,7 +1917,7 @@ module gba_memory_map #(
             // Wave RAM is a synchronous RAM addressed from pending_addr:
             // give it this clock, then capture in state 1.
             read_state <= 3'd1;
-        end else if (read_state == 3'd1 && pending_addr[31:24]==8'h04 && (!io_synced || timer_write_now)) begin
+        end else if (read_state == 3'd1 && pending_addr[31:24]==8'h04 && (io_synced===1'b0 || timer_write_now)) begin
             // Read a register at the CPU's exact time, not ahead of it.
         end else if (read_state == 3'd1) begin
             if (pending_addr[31:24] == 8'h00)       response_rdata <= bios_rdata;

@@ -344,7 +344,7 @@ module gba_bus #(
 `endif
     wire cpu_allow,dma_allow,gba_tick;
     assign guest_tick=FAST_CPU ? gba_tick : 1'b1;
-    wire io_tick_hold,io_synced;
+    wire io_tick_hold,io_synced,irq_soon;
     wire timing_code,timing_thumb,timing_exec,timing_irq,timing_refill,timing_hidden;
     wire [3:0] timing_internal_cycles;
     wire dma_timing_active,dma_timing_access,dma_timing_write;
@@ -383,7 +383,7 @@ module gba_bus #(
                 : cpu_addr),.cpu_size,.cpu_internal_cycles(timing_internal_cycles),
             .dma_active(dma_timing_active),.dma_access(dma_timing_access),.dma_write(dma_timing_write),
             .dma_addr(dma_timing_addr),.dma_size(dma_timing_size),.waitcnt(timing_waitcnt),
-            .gba_tick,.cpu_allow,.dma_allow,.io_synced,.profile(debug_cycle_profile));
+            .gba_tick,.cpu_allow,.dma_allow,.io_synced,.irq_soon,.profile(debug_cycle_profile));
     end else begin : legacy_execution
 `ifdef GBK_SAVESTATE
         assign state_scheduler_valid=0;assign state_scheduler_rdata=0;
@@ -466,7 +466,7 @@ module gba_bus #(
         .rtc_host_epoch,.cart_clock_toggle,.cart_clock_time,.rtc_persistence_request,.rtc_persistence_operation,
         .rtc_persistence_payload,.rtc_persistence_acknowledge,.rtc_persistence_reply,
         .link_pins_in,.link_pins_out,.link_pins_dir,
-        .gba_tick,.io_tick_hold,.io_synced,.dma_timing_allow(dma_allow),.dma_timing_active,.dma_timing_access,.dma_timing_write,
+        .gba_tick,.io_tick_hold,.io_synced,.irq_soon,.dma_timing_allow(dma_allow),.dma_timing_active,.dma_timing_access,.dma_timing_write,
         .dma_timing_addr,.dma_timing_size,.timing_waitcnt,
         .save_load_read,.save_load_valid,.save_boot_ready,.save_fault,
         .save_mem_a,.save_mem_dq,.save_mem_oe_n,.save_mem_we_n,.save_mem_ub_n,.save_mem_lb_n,
