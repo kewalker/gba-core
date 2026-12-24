@@ -1226,8 +1226,15 @@ module arm7tdmi_core #(
     // as globals goes stale in event-driven simulation.
     wire [3:0] d_rm_idx=fetch_rm_index[3:0],d_rn_idx=d_read_indices[11:8];
     wire rm_pc=d_rm_idx==4'hf,rn_pc=d_rn_idx==4'hf;
-    wire rm_wa=wb_aux_en && wb_aux_phys==rf_rm_physical,rn_wa=wb_aux_en && wb_aux_phys==rf_rn_physical;
-    wire rm_wm=wb_main_en && wb_main_phys==rf_rm_physical,rn_wm=wb_main_en && wb_main_phys==rf_rn_physical;
+    // The hits count only for R0-R12, where the registered physical index
+    // equals the read port's; the port's own address has a large fanout.
+    wire rm_wa=wb_aux_en && wb_aux_phys==d_rm_phys,rn_wa=wb_aux_en && wb_aux_phys==d_rn_phys;
+    wire rm_wm=wb_main_en && wb_main_phys==d_rm_phys,rn_wm=wb_main_en && wb_main_phys==d_rn_phys;
+`ifdef GBK_SIM
+    always @(negedge clk) if(reset===1'b0 && decode_advance===1'b1 &&
+        ((d_idx[7:4]<13 && d_rm_phys!==rf_rm_physical) || (d_idx[11:8]<13 && d_rn_phys!==rf_rn_physical)))
+        $fatal(1,"registered physical index differs from the read port");
+`endif
     wire rm_dec=!e_shift_redo_q && !rm_pc,rn_dec=!e_shift_redo_q && !rn_pc;
     // R0-R12 from this port, R13/R14 from the SP/LR ports.
     wire rm_lo=d_rm_idx<13,rn_lo=d_rn_idx<13;
