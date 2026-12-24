@@ -1407,6 +1407,18 @@ module gba_text_row_cache #(parameter integer FRAME_LINES=640,parameter COHERENT
         if(reset)begin config_seen<=0;cached_sy<=0;end
         else begin config_seen<=row_config;cached_sy<=sy;end
     end
+    // Compare the wide configuration a clock before it is acted on. Work done
+    // in that clock is abandoned with the rest: both valid bits clear.
+    reg config_changed;
+    always_ff @(posedge clk) config_changed<=!reset && config_seen!=row_config;
+    // Only state 2 uses the word index, and an abandoned fetch leaves it.
+    always_ff @(posedge clk)begin
+        if(reset)half_index<=0;
+        else if(wait_count==0)begin
+            if(state==1)half_index<=0;
+            else if(state==2)half_index<=half_index+1'b1;
+        end
+    end
     // The settling counter is irrelevant in idle or on an invalidated row.
     // Reload at each launch/word boundary without gating its register enable
     // through the wide configuration/row comparison. State/valid still abort
@@ -1416,17 +1428,19 @@ module gba_text_row_cache #(parameter integer FRAME_LINES=640,parameter COHERENT
         else if(state==0 || ((state==1 || state==2) && wait_count==0))wait_count<=SETTLE;
         else if(wait_count!=0)wait_count<=wait_count-1'b1;
     end
+`else
+    wire config_changed=config_seen!=row_config;
 `endif
     always_ff @(posedge clk) begin
         if(reset) begin
             blank_seen<=0;
             state<=0;valid<=0;
 `ifndef GBK_SAVESTATE
-            config_seen<=0;cached_sy<=0;wait_count<=0;
+            config_seen<=0;cached_sy<=0;wait_count<=0;half_index<=0;
 `endif
-            slot<=0;half_index<=0;
+            slot<=0;
             tags[0]<=0;tags[1]<=0;
-        end else if(!enabled || config_seen!=row_config || cached_sy!=sy ||
+        end else if(!enabled || config_changed || cached_sy!=sy ||
                     (request_blank && !blank_seen)) begin
             blank_seen<=request_blank;
             state<=0;valid<=0;
@@ -1462,8 +1476,8 @@ module gba_text_row_cache #(parameter integer FRAME_LINES=640,parameter COHERENT
                 1: if(wait_count!=0) wait_count<=wait_count-1'b1;
 `endif
                    else begin
-                       half_index<=0;
 `ifndef GBK_SAVESTATE
+                       half_index<=0;
                        wait_count<=SETTLE;
 `endif
                        state<=2;
@@ -1476,8 +1490,8 @@ module gba_text_row_cache #(parameter integer FRAME_LINES=640,parameter COHERENT
                    else if(half_index==(cnt[7] ? 2'd3 : 2'd1)) begin
                        valid[slot]<=1;state<=0;
                    end else begin
-                       half_index<=half_index+1'b1;
 `ifndef GBK_SAVESTATE
+                       half_index<=half_index+1'b1;
                        wait_count<=SETTLE;
 `endif
                    end
