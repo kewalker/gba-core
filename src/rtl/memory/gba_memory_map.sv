@@ -964,31 +964,73 @@ module gba_memory_map #(
     end
 
     // Return the containing aligned word. The CPU selects byte/halfword lanes.
+    // Reads of the display registers come from this copy of what was written,
+    // not from the registers themselves: those sit beside the graphics logic,
+    // and a wide read mux to all of them is costly. All reset to zero, which
+    // the copy does while reset is held (the host holds it for milliseconds).
+    // The block RAM's output is one clock behind its address; state 15 waits.
+    (* ramstyle="M10K, no_rw_check" *) reg [3:0][7:0] display_copy[0:31];
+`ifdef GBK_SIM
+    initial for(integer n=0;n<32;n=n+1)display_copy[n]=0;
+`endif
+    reg [4:0] display_copy_clear=0;
+    reg [31:0] display_copy_q;
+    wire [4:0] display_copy_read=display_copy_addr[6:2];
+    wire display_copy_write=display_io_write && display_io_addr[15:7]==0;
+    wire [4:0] display_copy_index=reset ? display_copy_clear : display_io_addr[6:2];
+    wire [3:0] display_copy_lanes=reset ? 4'hf : display_copy_write ? io_byteena : 4'h0;
+    wire [31:0] display_copy_data=reset ? 32'd0 : io_aligned;
+    always_ff @(posedge clk) begin
+        display_copy_clear<=display_copy_clear+1'b1;
+        if(display_copy_lanes[0])display_copy[display_copy_index][0]<=display_copy_data[7:0];
+        if(display_copy_lanes[1])display_copy[display_copy_index][1]<=display_copy_data[15:8];
+        if(display_copy_lanes[2])display_copy[display_copy_index][2]<=display_copy_data[23:16];
+        if(display_copy_lanes[3])display_copy[display_copy_index][3]<=display_copy_data[31:24];
+        display_copy_q<=display_copy[display_copy_read];
+        display_copy_q_read<=display_copy_read;
+    end
+    // Bits that do not exist read as zero.
+    reg [4:0] display_copy_q_read;
+    reg [31:0] display_copy_mask;
+    always_comb case(display_copy_q_read)
+        5'h00,5'h13:display_copy_mask=32'h0000ffff;
+        5'h02:display_copy_mask=32'hdfffdfff; // bit 13 exists only in BG2CNT and BG3CNT
+        5'h04,5'h05,5'h06,5'h07:display_copy_mask=32'h01ff01ff;
+        5'h0a,5'h0b,5'h0e,5'h0f:display_copy_mask=32'h0fffffff;
+        5'h12:display_copy_mask=32'h3f3f3f3f;
+        5'h14:display_copy_mask=32'h1f1f3fff;
+        5'h15:display_copy_mask=32'h0000001f;
+        default:display_copy_mask=32'hffffffff;
+    endcase
+    wire [31:0] display_copy_word=display_copy_q & display_copy_mask;
+`ifdef GBK_SIM
+    // The copy must equal the registers after a reset long enough to clear it.
+    integer display_copy_cleared=0;
+    always @(negedge clk) begin
+        if(reset)display_copy_cleared<=display_copy_cleared+1;
+        else if(display_copy_cleared<32)display_copy_cleared<=0;
+        if(!reset && display_copy_cleared>=32 && (
+            (display_copy[0]&32'hffff)!=={16'd0,ppu_dispcnt} || display_copy[2]!=={ppu_bg1cnt,ppu_bg0cnt} || display_copy[3]!=={ppu_bg3cnt,ppu_bg2cnt} ||
+            (display_copy[4]&32'h01ff01ff)!=={7'd0,ppu_bg0vofs,7'd0,ppu_bg0hofs} || (display_copy[5]&32'h01ff01ff)!=={7'd0,ppu_bg1vofs,7'd0,ppu_bg1hofs} ||
+            (display_copy[6]&32'h01ff01ff)!=={7'd0,ppu_bg2vofs,7'd0,ppu_bg2hofs} || (display_copy[7]&32'h01ff01ff)!=={7'd0,ppu_bg3vofs,7'd0,ppu_bg3hofs} ||
+            display_copy[8]!=={ppu_bg2pb,ppu_bg2pa} || display_copy[9]!=={ppu_bg2pd,ppu_bg2pc} ||
+            (display_copy[10]&32'h0fffffff)!=={4'd0,bg2_programmed_x} || (display_copy[11]&32'h0fffffff)!=={4'd0,bg2_programmed_y} ||
+            display_copy[12]!=={ppu_bg3pb,ppu_bg3pa} || display_copy[13]!=={ppu_bg3pd,ppu_bg3pc} ||
+            (display_copy[14]&32'h0fffffff)!=={4'd0,bg3_programmed_x} || (display_copy[15]&32'h0fffffff)!=={4'd0,bg3_programmed_y} ||
+            display_copy[16]!=={ppu_win1h,ppu_win0h} || display_copy[17]!=={ppu_win1v,ppu_win0v} || display_copy[18]!=={ppu_winout,ppu_winin} ||
+            (display_copy[19]&32'hffff)!=={16'd0,ppu_mosaic} || (display_copy[20]&32'h1f1f3fff)!=={ppu_bldalpha,ppu_bldcnt} || (display_copy[21]&32'h1f)!=={27'd0,ppu_bldy[4:0]}))
+            $fatal(1,"The display register copy differs from the registers");
+    end
+`endif
     function automatic [31:0] io_word(input [31:0] a);
         begin
             case ({a[15:2],2'b00})
-                16'h0000: io_word={16'b0,ppu_dispcnt};
+                16'h0000: io_word=display_copy_word;
                 16'h0004: io_word={8'b0,vcount,dispstat_value};
-                // Bit 13 exists only in BG2CNT and BG3CNT.
-                16'h0008: io_word={ppu_bg1cnt,ppu_bg0cnt} & 32'hdfffdfff;
-                16'h000c: io_word={ppu_bg3cnt,ppu_bg2cnt};
-                16'h0010: io_word={7'b0,ppu_bg0vofs,7'b0,ppu_bg0hofs};
-                16'h0014: io_word={7'b0,ppu_bg1vofs,7'b0,ppu_bg1hofs};
-                16'h0018: io_word={7'b0,ppu_bg2vofs,7'b0,ppu_bg2hofs};
-                16'h001c: io_word={7'b0,ppu_bg3vofs,7'b0,ppu_bg3hofs};
-                16'h0020: io_word={ppu_bg2pb,ppu_bg2pa};
-                16'h0024: io_word={ppu_bg2pd,ppu_bg2pc};
-                16'h0028: io_word={4'b0,bg2_programmed_x};
-                16'h002c: io_word={4'b0,bg2_programmed_y};
-                16'h0030: io_word={ppu_bg3pb,ppu_bg3pa};
-                16'h0034: io_word={ppu_bg3pd,ppu_bg3pc};
-                16'h0038: io_word={4'b0,bg3_programmed_x};
-                16'h003c: io_word={4'b0,bg3_programmed_y};
-                16'h0040: io_word={ppu_win1h,ppu_win0h};
-                16'h0044: io_word={ppu_win1v,ppu_win0v};
-                16'h0048: io_word={ppu_winout,ppu_winin} & 32'h3f3f3f3f;
-                16'h004c: io_word=0; // MOSAIC is write-only.
-                16'h0050: io_word={ppu_bldalpha,ppu_bldcnt};
+                // MOSAIC (4C) and BLDY (54) are write-only.
+                16'h0008,16'h000c,16'h0010,16'h0014,16'h0018,16'h001c,
+                16'h0020,16'h0024,16'h0028,16'h002c,16'h0030,16'h0034,
+                16'h0038,16'h003c,16'h0040,16'h0044,16'h0048,16'h0050: io_word=display_copy_word;
                 16'h0204: io_word={16'd0,timing_waitcnt};
                 16'h0060,16'h0064,16'h0068,16'h006c,
                 16'h0070,16'h0074,16'h0078,16'h007c,
@@ -1070,7 +1112,11 @@ module gba_memory_map #(
     // read is not captured in the clock after the hold ends.
     reg state_ppu_read_q=0;
     always_ff @(posedge clk) state_ppu_read_q<=!reset && state_ppu_access;
+    // The display copy's output follows its address by a clock.
+    reg [7:0] state_ppu_settled=8'hff;
+    always_ff @(posedge clk) state_ppu_settled<=!reset && state_ppu_access && state_ppu_read_q ? state_reg_addr[7:0] : 8'hff;
     wire state_ppu_config_write=state_ppu_access && state_reg_write && state_reg_addr[7:0]<22 && state_reg_addr[7:0]!=1;
+    wire [31:0] display_copy_addr=state_ppu_read_q ? state_ppu_io_addr : pending_addr;
     wire [31:0] state_ppu_io_addr={16'h0400,6'd0,state_reg_addr[7:0],2'd0};
     // Reuse the ordinary I/O read mux and write merge/decode. Only hidden
     // timing/reference state needs dedicated access, not a second PPU bank.
@@ -1088,6 +1134,7 @@ module gba_memory_map #(
     wire [1:0] display_io_size=state_ppu_config_write ? 2'd2 : io_write_size;
     wire display_io_write=state_ppu_config_write || io_write_now;
 `else
+    wire [31:0] display_copy_addr=pending_addr;
     wire [31:0] display_io_addr=io_write_addr;
     wire [31:0] display_io_data=io_write_data;
     wire [1:0] display_io_size=io_write_size;
@@ -1778,15 +1825,11 @@ module gba_memory_map #(
             6:begin
                 // Valid once the registered page selection has the shared
                 // I/O word on this address.
-                state_reg_valid=!reset && state_ppu_access && state_ppu_read_q;
+                state_reg_valid=!reset && state_ppu_access && state_ppu_read_q && state_ppu_settled==state_reg_addr[7:0];
                 case(state_reg_addr[7:0])
                     1:state_reg_rdata={8'd0,vcount,dispstat_control};
-                    // WININ/WINOUT readback can retain unused bits written
-                    // by the game. Only the six mask bits per window are
-                    // part of the validated display checkpoint.
-                    18:state_reg_rdata={ppu_winout,ppu_winin} & 32'h3f3f3f3f;
-                    19:state_reg_rdata={16'd0,ppu_mosaic};
-                    21:state_reg_rdata={16'd0,ppu_bldy};
+                    // Write-only registers, from the same copy.
+                    19,21:state_reg_rdata=display_copy_word;
                     22:state_reg_rdata={4'd0,vcount,display_phase,display_dot};
                     23:state_reg_rdata={28'd0,vcount_match_previous,vcount_irq,hblank_irq,vblank_irq};
                     24:state_reg_rdata={4'd0,ppu_bg2x};
@@ -1914,7 +1957,7 @@ module gba_memory_map #(
         end else if (read_state == 4'd13) begin
             if(eeprom_ready) read_state<=0;
         end else if (read_state == 4'd15) begin
-            // Wave RAM is a synchronous RAM addressed from pending_addr:
+            // Wave RAM and the display copy are synchronous RAMs addressed from pending_addr:
             // give it this clock, then capture in state 1.
             read_state <= 3'd1;
         end else if (read_state == 3'd1 && pending_addr[31:24]==8'h04 && (io_synced===1'b0 || timer_write_now)) begin
@@ -2056,7 +2099,7 @@ module gba_memory_map #(
             else if (BLOCK_OAM && hit_oam) read_state <= 3'd5;
             else if (hit_pal) read_state <= 4'd7;
 `endif
-            else if (hit_io && addr[15:4] == 12'h009) read_state <= 4'd15;
+            else if (hit_io && (addr[15:4] == 12'h009 || addr[15:7]==0)) read_state <= 4'd15;
             else read_state <= 3'd1;
         end
 
