@@ -2,7 +2,9 @@
 // machine schema. Feed only validated descriptor-order payload words. This
 // scanner never writes guest state; staged bytes remain locked until commit.
 module gba_state_register_validator #(
-    parameter integer TICK_DENOMINATOR=7500,
+    // The scheduler's phase holds up to LAG postponed ticks, and one more
+    // step on each side. Keep both equal to gba_cycle_scheduler's.
+    parameter integer TICK_DENOMINATOR=7500,TICK_LAG=16,
     parameter integer DISPLAY_LINE_CYCLES=1232
 )(
     input wire clk,reset,start,word_valid,
@@ -32,7 +34,7 @@ module gba_state_register_validator #(
     assign parallel_reject[16]=(word_index[7:0]==8'd16) && !(mode_valid(word_data[4:0]));
     assign parallel_reject[17]=(word_index[7:0]==8'd17) && !(word_data[31:2]==0 &&
                 word_data[0]==cpsr_thumb && (word_data[0] ? !pc_low[0] : pc_low==0));
-    assign parallel_reject[45]=(word_index[7:0]==8'd45) && !(word_data<TICK_DENOMINATOR);
+    assign parallel_reject[45]=(word_index[7:0]==8'd45) && !(word_data<TICK_DENOMINATOR*(TICK_LAG+2));
     assign parallel_reject[46]=(word_index[7:0]==8'd46) && !(word_data[31:12]==0);
 `ifdef GBK_GAMEPAK_PREFETCH
             // Word 47 holds prefetch state [19:0]. Word 48 holds [45:20]:
@@ -294,7 +296,7 @@ module gba_state_register_validator #(
             16:word_ok=word_ok && mode_valid(word_data[4:0]);
             17:word_ok=word_ok && word_data[31:2]==0 &&
                 word_data[0]==cpsr_thumb && (word_data[0] ? !pc_low[0] : pc_low==0);
-            45:word_ok=word_ok && word_data<TICK_DENOMINATOR;
+            45:word_ok=word_ok && word_data<TICK_DENOMINATOR*(TICK_LAG+2);
             46:word_ok=word_ok && word_data[31:12]==0;
 `ifdef GBK_GAMEPAK_PREFETCH
             // Word 47 holds prefetch state [19:0]. Word 48 holds [45:20]:
