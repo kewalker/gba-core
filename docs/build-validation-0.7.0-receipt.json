@@ -1,0 +1,190 @@
+{
+  "status": "PASS",
+  "stages": {
+    "tool-version": {
+      "exit_code": 0,
+      "seconds": 0.34,
+      "log": "tool-version.log"
+    },
+    "map": {
+      "exit_code": 0,
+      "seconds": 201.48,
+      "log": "map.log"
+    },
+    "fit": {
+      "exit_code": 0,
+      "seconds": 622.27,
+      "log": "fit.log"
+    },
+    "sta": {
+      "exit_code": 0,
+      "seconds": 62.23,
+      "log": "sta.log"
+    },
+    "diagnosis": {
+      "exit_code": 0,
+      "seconds": 17.02,
+      "log": "diagnosis.log"
+    },
+    "savestate-crossing": {
+      "exit_code": 0,
+      "seconds": 13.22,
+      "log": "savestate-crossing.log"
+    },
+    "savestate-video": {
+      "exit_code": 0,
+      "seconds": 12.59,
+      "log": "savestate-video.log"
+    },
+    "render-path": {
+      "exit_code": 0,
+      "seconds": 12.42,
+      "log": "render-path.log"
+    },
+    "scanline-crossing": {
+      "exit_code": 0,
+      "seconds": 12.44,
+      "log": "scanline-crossing.log"
+    },
+    "text-coordinate": {
+      "exit_code": 0,
+      "seconds": 12.36,
+      "log": "text-coordinate.log"
+    },
+    "color-effects": {
+      "exit_code": 0,
+      "seconds": 12.45,
+      "log": "color-effects.log"
+    },
+    "fast-clock": {
+      "exit_code": 0,
+      "seconds": 14.88,
+      "log": "fast-clock.log"
+    },
+    "audio-crossing": {
+      "exit_code": 0,
+      "seconds": 12.34,
+      "log": "audio-crossing.log"
+    },
+    "sdram": {
+      "exit_code": 0,
+      "seconds": 21.69,
+      "log": "sdram.log"
+    },
+    "rom-bundle": {
+      "exit_code": 0,
+      "seconds": 13.23,
+      "log": "rom-bundle.log"
+    },
+    "external-save": {
+      "exit_code": 0,
+      "seconds": 13.31,
+      "log": "external-save.log"
+    },
+    "mosaic": {
+      "exit_code": 0,
+      "seconds": 12.38,
+      "log": "mosaic.log"
+    },
+    "playtime": {
+      "exit_code": 0,
+      "seconds": 12.94,
+      "log": "playtime.log"
+    },
+    "stop-resync": {
+      "exit_code": 0,
+      "seconds": 12.45,
+      "log": "stop-resync.log"
+    },
+    "rtc-bundle": {
+      "exit_code": 0,
+      "seconds": 12.81,
+      "log": "rtc-bundle.log"
+    },
+    "rtc-persistence": {
+      "exit_code": 0,
+      "seconds": 14.95,
+      "log": "rtc-persistence.log"
+    },
+    "fast-forward": {
+      "exit_code": 0,
+      "seconds": 12.48,
+      "log": "fast-forward.log"
+    },
+    "cpu-overlap-cone": {
+      "exit_code": 0,
+      "seconds": 12.56,
+      "log": "cpu-overlap-cone.log"
+    },
+    "retained-rom-cone": {
+      "exit_code": 0,
+      "seconds": 12.88,
+      "log": "retained-rom-cone.log"
+    },
+    "validator-stage-cone": {
+      "exit_code": 0,
+      "seconds": 12.92,
+      "log": "validator-stage-cone.log"
+    },
+    "soft-colors": {
+      "exit_code": 0,
+      "seconds": 12.41,
+      "log": "soft-colors.log"
+    },
+    "reset-crossing": {
+      "exit_code": 0,
+      "seconds": 16.33,
+      "log": "reset-crossing.log"
+    },
+    "gamepak-header": {
+      "exit_code": 0,
+      "seconds": 12.81,
+      "log": "gamepak-header.log"
+    },
+    "gamepak-boot-address": {
+      "exit_code": 0,
+      "seconds": 12.53,
+      "log": "gamepak-boot-address.log"
+    },
+    "gamepak-save": {
+      "exit_code": 0,
+      "seconds": 12.73,
+      "log": "gamepak-save.log"
+    },
+    "gamepak-eeprom": {
+      "exit_code": 0,
+      "seconds": 12.55,
+      "log": "gamepak-eeprom.log"
+    },
+    "clock-crossings": {
+      "exit_code": 0,
+      "seconds": 21.42,
+      "log": "clock-crossings.log"
+    },
+    "asm": {
+      "exit_code": 0,
+      "seconds": 15.45,
+      "log": "asm.log"
+    }
+  },
+  "installed": false,
+  "hardware_accepted": false,
+  "release_qualified": false,
+  "scope": "Preserved source compile, fitted timing and physical audits; no new simulation or hardware acceptance",
+  "project_references": 116,
+  "source_files": 174,
+  "build_id_policy": "Preserve the sealed build_id.mif/ver bytes; invoke map/fit/sta directly without timestamp pre-flow regeneration",
+  "source_manifest_sha256": "29c7d90f7d140ff6a4f7ab99aca39eeb33579a266255ee0024948f501229e9c6",
+  "timing_minima_ns": {
+    "Setup": 0.413,
+    "Hold": 0.069,
+    "Recovery": 1.957,
+    "Removal": 0.522,
+    "Minimum Pulse Width": 0.626
+  },
+  "physical_audits": 27,
+  "image_sha256": "96837e1c35d128c7de8e8865adfa49092bdf850990f6ecc48d3c633446afb53d",
+  "image_bytes": 2103808,
+  "equals_preserved_image": false,
+  "image_generated": true
+}

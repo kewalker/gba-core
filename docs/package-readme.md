@@ -1,4 +1,4 @@
-# GBA by BitBird — 0.6.0
+# GBA by BitBird — 0.7.0
 
 Game Boy Advance compatible openFPGA core for Analogue Pocket. Plays GBA
 cartridges directly (Play Cartridge), with saves written back to the cart,
@@ -13,10 +13,10 @@ GBA games under Assets/gba/common. BIOS, games and saves are not included.
 See [installation and controls](installation.md), [known limitations](known-issues.md). Core identity is BitBird.GBA; logo EZ.
 Pocket OS 2.0+ is needed for the advertised LCD/CRT display-mode features.
 
-Hold X for fast-forward, or set it to Always on or Toggle with X in the core
-settings, where speed and optional mute are chosen too. Turbo repeats A or B
+Press X to turn fast-forward on or off, or set it to Hold or Always on in the
+core settings, where speed and optional mute are chosen too. Turbo repeats A or B
 while Y is held. Use the Pocket's Controls menu to move either button.
-Docked aspect and Handheld aspect set the picture shape for the TV and the
+TV screen and Handheld screen set the picture shape for the TV and the
 Pocket's screen; they apply with Display Mode off. Use the game's normal saves and keep backups;
 Pocket Memories and sleep/wake serve a different purpose.
 

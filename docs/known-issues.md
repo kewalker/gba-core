@@ -1,4 +1,4 @@
-# Known limitations — 0.6.0
+# Known limitations — 0.7.0
 
 - Compatibility is supported by the reported hardware tests and development
   regressions, not an exhaustive all-games claim. CPU, video, audio and unusual
@@ -15,8 +15,8 @@
   redraws itself each frame. Effects that rewrite several palette entries or
   sprites every scanline, or switch the video mode partway down the screen,
   can still band. Normal speed is not affected.
-- The aspect settings have no effect while a Pocket Display Mode is on. After
-  undocking, the handheld aspect can take a moment to apply.
+- The TV screen and Handheld screen shapes have no effect while a Pocket Display
+  Mode is on. After undocking, the handheld shape can take a moment to apply.
 - Save states and sleep/wake have positive user test reports. Cross-core and
   cross-identity Memories are unverified. Preserve normal game saves.
 - Cartridge RTC has positive reports, but rare cartridge peripherals and all
@@ -28,8 +28,7 @@
   is not established by the handheld tests.
 - The portable build has been tested on Windows with Quartus Lite 18.1. Linux
   builds and a complete portable functional regression suite remain unverified.
-- Play Cartridge: Atmel 64 KiB Flash cartridges are played but
-  not written; their saves go to `<CODE>-unsaved.sav`. A cartridge's clock is
+- Play Cartridge: a cartridge's clock is
   read once at launch and never written, so a clock change made in the game
   lasts only while BitBird keeps it and does not reach the cartridge.
 - Play Cartridge depends on clean cartridge contacts. Dirty contacts can stop

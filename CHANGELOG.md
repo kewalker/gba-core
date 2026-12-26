@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.7.0 — 2026-12-26
+
+- **More accurate timing**: timers, interrupts and instructions now run much
+  closer to a real GBA. In the public mGBA test suite, instruction timing went
+  from 738 to 1,802 of 2,020 tests and timer interrupts from 0 to 84 of 90.
+- **Faster in busy scenes**: a larger game cache and the new timing keep
+  fast-forward closer to its set speed and drop fewer frames at normal speed.
+- **GBA screen colors**: a new Colors option imitates the original GBA screen.
+  Soft is still there; if you used Soft Colors, choose it again under Colors.
+- **Save warning**: "Save failed!" appears on screen when a save doesn't reach
+  the cartridge.
+- **Fast-forward is now a toggle by default**: press X to turn it on, again to
+  turn it off. If you've used the core before, your saved setting is kept.
+- **Fast-forward fix**: ending fast-forward could, rarely, make a game compute
+  a wrong value.
+- **Tidier menu and ZIP**: shorter setting names, and only the Pocket's own
+  folders at the top of the ZIP.
+
+Saves, Memories and sidecars from 0.6.0 carry over unchanged.
+
 ## 0.6.0 — 2026-12-23
 
 - **Cartridge clock (Play Cartridge)**: the game's clock now starts from the

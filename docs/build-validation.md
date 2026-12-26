@@ -1,3 +1,36 @@
+# 0.7.0 full-feature rebuild
+
+Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with
+fitter seed 5. Minimum setup slack was +0.413 ns and minimum hold slack was
++0.069 ns, using 18,003 ALMs. All 27 physical audits passed, and every clock
+crossing is on the reviewed list. The bitstream is the hardware-tested
+development candidate. See the
+[0.7.0 build receipt](build-validation-0.7.0-receipt.json).
+
+Source changes from 0.6.0: register accesses, timers and interrupts run at the
+CPU's exact time, with one free-running timer prescaler; a 32 KiB ROM cache
+that keeps both halves of a burst; BIOS words return one clock sooner; CPU
+fixes for stored PC, base writeback and multiply timing; display register read
+masks; a result forwarded while fast-forward ends is kept; Memories accept
+every scheduler phase that can be saved; GBA screen colors; an on-screen
+warning when a save does not reach the cartridge; Flash commands are withheld
+from cartridges that hold SRAM; Atmel Flash page writes; shorter paths in the
+CPU and the sprite and text caches. Seeds 7 and 23 also met timing.
+
+Simulation: public GBA test suites on the final source; the whole-machine
+Memories roundtrip; every scheduler phase the freeze can save, given to the
+production restore check; the CPU with random pauses in IWRAM code; the ROM
+and sprite caches against their previous versions with random requests;
+fast-forward rates, audio pitch and raster realignment; DMA, link and picture
+benches. Atmel Flash writes and the SRAM check ran on chip models only.
+
+On Pocket, the final image: Golden Sun slept and woke during fast-forward; a
+Memory made during fast-forward loaded; a cartridge save was kept across a
+relaunch; the menu, colors and sound in normal play. The previous candidate,
+before the Memories phase fix: a busy Mother 3 scene in fast-forward, older and
+new Memories, Golden Sun town exits in fast-forward, and repeated Pokemon Ruby
+restarts. The dock and the link cable were not retested.
+
 # 0.6.0 full-feature rebuild
 
 Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with

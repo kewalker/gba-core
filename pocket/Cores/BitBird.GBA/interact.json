@@ -8,7 +8,7 @@
         "type": "list",
         "enabled": true,
         "persist": true,
-        "defaultval": 0,
+        "defaultval": 2,
         "address": "0x10000010",
         "options": [
           {
@@ -61,7 +61,7 @@
       },
       {
         "id": 264,
-        "name": "Turbo button",
+        "name": "Turbo",
         "type": "list",
         "enabled": true,
         "persist": true,
@@ -83,8 +83,54 @@
         ]
       },
       {
+        "id": 269,
+        "name": "Colors",
+        "type": "list",
+        "enabled": true,
+        "persist": true,
+        "defaultval": 0,
+        "address": "0x1000001C",
+        "options": [
+          {
+            "name": "Off",
+            "value": 0
+          },
+          {
+            "name": "Soft",
+            "value": 1
+          },
+          {
+            "name": "GBA screen",
+            "value": 2
+          }
+        ]
+      },
+      {
+        "id": 267,
+        "name": "Handheld screen",
+        "type": "list",
+        "enabled": true,
+        "persist": true,
+        "defaultval": 0,
+        "address": "0x10000030",
+        "options": [
+          {
+            "name": "Native 3:2",
+            "value": 0
+          },
+          {
+            "name": "4:3",
+            "value": 1
+          },
+          {
+            "name": "Fill",
+            "value": 2
+          }
+        ]
+      },
+      {
         "id": 265,
-        "name": "Docked aspect",
+        "name": "TV screen",
         "type": "list",
         "enabled": true,
         "persist": true,
@@ -108,40 +154,6 @@
             "value": 3
           }
         ]
-      },
-      {
-        "id": 267,
-        "name": "Handheld aspect",
-        "type": "list",
-        "enabled": true,
-        "persist": true,
-        "defaultval": 0,
-        "address": "0x10000030",
-        "options": [
-          {
-            "name": "Native 3:2",
-            "value": 0
-          },
-          {
-            "name": "4:3",
-            "value": 1
-          },
-          {
-            "name": "Fill",
-            "value": 2
-          }
-        ]
-      },
-      {
-        "id": 263,
-        "name": "Soft Colors",
-        "type": "check",
-        "enabled": true,
-        "persist": true,
-        "defaultval": 0,
-        "value": 1,
-        "value_off": 0,
-        "address": "0x1000001C"
       },
       {
         "value_off": 0,
@@ -172,7 +184,7 @@
         "defaultval": 0,
         "value": 1,
         "enabled": true,
-        "name": "Show total playtime",
+        "name": "Show total time",
         "address": "0x10000008",
         "id": 258
       },

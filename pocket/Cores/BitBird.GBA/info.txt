@@ -1,4 +1,4 @@
-BitBird GBA 0.6.0
+BitBird GBA 0.7.0
 
 Play ROMs from the SD card, or insert
 a cartridge and choose Play Cartridge.
@@ -8,5 +8,5 @@ the cart, with a backup on the SD card.
 - Memories and sleep/wake
 - Fast-forward
 - Clock and playtime overlays
-- Soft Colors
+- Soft and GBA screen colors
 - Real-time clock support

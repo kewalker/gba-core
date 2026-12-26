@@ -1,20 +1,21 @@
 # GBA by BitBird
 
 A Game Boy Advance core for Analogue Pocket. Play your GBA cartridges or ROMs
-from the SD card. Version **0.6.0**.
+from the SD card. Version **0.7.0**.
 
 ## Features
 
 - **Play Cartridge**: insert a Game Pak and play it directly. Saves are
   written back to the cartridge and backed up to the SD card.
 - Game saves, real-time clock, Pocket Memories (save states) and sleep/wake.
-- **Fast-forward** on X: hold, toggle or always on, at 1.5x, 2x or Max (up to
+- **Fast-forward** on X: toggle, hold or always on, at 1.5x, 2x or Max (up to
   about 3.7x), with optional mute.
 - **Turbo** on Y: repeats A or B 15 times a second.
 - Clock, session-time and total-playtime overlays.
 - Docked and handheld picture shapes: native 3:2, wider or taller stretches,
   or a 16:9 zoom that fills a TV.
-- Pocket display modes (LCD and CRT looks) and an optional Soft Colors mode.
+- Pocket display modes (LCD and CRT looks), and optional Soft or GBA screen
+  colors.
 - Link cable: trade with a Game Boy Advance, as tested with Pokémon Emerald.
 
 See [known limitations](docs/known-issues.md) for what isn't supported yet.
@@ -27,7 +28,8 @@ Pocket's SD card, and add your own 16 KiB GBA BIOS and games. Neither is
 included. [Installation and controls](docs/installation.md) has the details.
 
 Fast-forward and Turbo can be moved to other buttons in the Pocket's Controls
-menu. Docked and Handheld aspect apply with the Pocket's Display Mode off.
+menu. The TV screen and Handheld screen shapes apply with the Pocket's Display
+Mode off.
 
 ## Related projects
 
