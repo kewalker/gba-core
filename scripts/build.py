@@ -175,6 +175,9 @@ def main():
                 require(proof.get("status") == "MEASURED" and proof["minimum_setup_ns"] >= 0, "Diagnosis audit failed")
             else:
                 require(proof.get("status", "PASS") == "PASS", f"Physical audit failed: {audit['name']}")
+        # Every register path between clocks must be on the reviewed list.
+        stage("clock-crossings", [sys.executable, str(ROOT / "scripts/check-clock-crossings.py"), str(project / "src/fpga"),
+                                  "--quartus-bin", str(Path(tools["quartus_sta"]).parent)], 600, "PASS:")
         fit = (output / "ap_core.fit.rpt").read_text(encoding="utf-8", errors="replace")
         headers, pins = [], {}
         for line in fit.splitlines():
