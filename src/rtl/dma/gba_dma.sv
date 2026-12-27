@@ -286,8 +286,12 @@ module gba_dma (
 `endif
     // Next active address, mirroring the transitions below. Candidates come
     // from registers; dma_ready selects last.
-    wire [31:0] source_stepped = control[channel][8:7]==2'b01 ? source[channel] - unit_bytes :
-        control[channel][8:7]==2'b10 ? source[channel] : source[channel] + unit_bytes;
+    // The cartridge counts its own address up during a burst, so a ROM source
+    // increments whatever CNT_H asks for.
+    wire source_in_rom = source[channel][27] && source[channel][26:25]!=2'b11;
+    wire [1:0] source_control = source_in_rom ? 2'b00 : control[channel][8:7];
+    wire [31:0] source_stepped = source_control==2'b01 ? source[channel] - unit_bytes :
+        source_control==2'b10 ? source[channel] : source[channel] + unit_bytes;
     wire write_done = sound_transfer ? sound_remaining==1 : count[channel]==16'd1;
     // Channel read next after a completed write (when the DMA stays busy).
     wire [1:0] write_next_channel = write_done ? following_channel[1:0] :
@@ -415,11 +419,7 @@ module gba_dma (
                 // CNT_H[8:7] controls source stepping. In particular, BIOS
                 // boot uses 8500h (32-bit, fixed source) to fill VRAM from
                 // one word; incrementing here turns the fill into stray reads.
-                case (control[channel][8:7])
-                    2'b01: source[channel] <= source[channel] - unit_bytes;
-                    2'b10: source[channel] <= source[channel];
-                    default: source[channel] <= source[channel] + unit_bytes;
-                endcase
+                source[channel] <= source_stepped;
                 // CNT_H[6:5] controls destination stepping. Mode 3 increments
                 // during a transfer; reload applies only to repeated DMA.
                 if(!sound_transfer) case (control[channel][6:5])

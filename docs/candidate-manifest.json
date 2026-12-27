@@ -263,7 +263,7 @@
     },
     {
       "path": "src/rtl/dma/gba_dma.sv",
-      "sha256": "08e99ab463e0de8554c952d6ab2c3deb73c75158f88aaf7330285e54f6dd925c",
+      "sha256": "e4eb3dabecf9fef7e3878c6df29c9e8fed05e7cc0e9e63e8b020c40d52631881",
       "kind": "qualified-source"
     },
     {
