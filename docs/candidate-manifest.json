@@ -408,7 +408,7 @@
     },
     {
       "path": "src/rtl/memory/gba_vram_dualport.sv",
-      "sha256": "4d9e148f4fb99237ac10ba4cef556fae9174267dbff17ab4f5e57b54a2a1a11f",
+      "sha256": "41eff24b04d20835c529a209869c425ecda5d9023a0a18bb63aa67db12b11dff",
       "kind": "qualified-source"
     },
     {
