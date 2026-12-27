@@ -74,6 +74,10 @@ module arm7tdmi_core #(
     input  wire  [31:0] bus_fetch_rdata,
     input  logic        bus_ready,
     input  logic        irq,
+    // The 8 bytes of ROM kept beside the CPU, and whether the instruction this
+    // clock's fetch asks for is among them. Meaningful only for a fetch.
+    input wire [31:3]   line_tag,
+    output wire         fetch_line_match,
     output logic [31:0] debug_pc,
     output logic [31:0] debug_r0,
     output logic [31:0] debug_cpsr,
@@ -1039,6 +1043,14 @@ module arm7tdmi_core #(
     // (or a load completing) a fetch can only be a fetch-ahead.
     wire [31:0] fetch_pc=instr_fetch_pending ? pending_fetch_pc :
         TIMED_EXECUTION && (exec_pending || decode_pending || load_finish) ? overlap_pc : r[15];
+    // Compare every address fetch_pc can take, all registers, and select the
+    // answer as fetch_pc selects the address. Comparing the selected address
+    // behind the bus's own muxes was the CPU clock's longest path.
+    wire line_pending=pending_fetch_pc[31:3]==line_tag,line_decode=d_next[31:3]==line_tag;
+    wire line_execute=pc_seq[31:3]==line_tag,line_restart=r[15][31:3]==line_tag;
+    assign fetch_line_match=!data_cycle && !block_cycle && !swap_active && (instr_fetch_pending ? line_pending :
+        TIMED_EXECUTION && (exec_pending || decode_pending || load_finish) ?
+            (decode_pending ? line_decode : line_execute) : line_restart);
 `ifndef GBK_CPU_NO_PREFETCH_SHADOW
     assign smc_hit=smc_valid && fetch_pc[31:2]==smc_addr;
     assign smc_read=TIMED_EXECUTION && data_cycle && !data_load && !swap_active && !block_cycle && !smc_done &&

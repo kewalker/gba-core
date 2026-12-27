@@ -116,6 +116,9 @@ module gba_memory_map #(
     // The aligned 8 bytes around cart_rdata; tie the valid low without them.
     input wire [63:0]   cart_line,
     input wire          cart_line_valid,
+    // The CPU compares its next fetch with the kept line itself.
+    output wire [31:3]  cpu_line_tag,
+    input wire          cpu_line_match,
     output logic        ppu_vram_write,
     output logic [15:0] ppu_vram_addr,
     output logic [15:0] ppu_vram_wdata,
@@ -326,8 +329,18 @@ module gba_memory_map #(
     // two lines that hold GPIO registers are never kept.
     reg rom_line_valid=0;
     reg [31:3] rom_line_tag;
+    // Only instruction fetches use it, and never while state is copied: the
+    // address is then not the CPU's.
     wire rom_line_hit=!reset && !dma_active && req && !write && read_state==4'd0 &&
-        rom_line_valid && addr[31:3]==rom_line_tag;
+`ifdef GBK_SAVESTATE
+        iwram_lookup_enabled &&
+`endif
+        rom_line_valid && cpu_line_match===1'b1;
+    assign cpu_line_tag=rom_line_tag;
+`ifdef GBK_SIM
+    always @(posedge clk) if(reset===1'b0 && rom_line_hit===1'b1 && addr[31:3]!==rom_line_tag)
+        $fatal(1,"kept ROM line answered %h but holds %h",addr,{rom_line_tag,3'd0});
+`endif
     // Offer the word before the address is compared: with no read under way
     // nothing else answers a ROM address, and the CPU takes it only on ready.
     wire rom_line_select=rom_line_valid && read_state==4'd0;

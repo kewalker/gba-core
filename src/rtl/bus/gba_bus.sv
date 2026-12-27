@@ -393,6 +393,8 @@ module gba_bus #(
         assign io_synced=1;assign cpu_allow=1;assign dma_allow=1;assign gba_tick=0;assign debug_cycle_profile=0;
     end endgenerate
 
+    wire [31:3] cpu_line_tag;
+    wire cpu_line_match;
     arm7tdmi_core #(.RESET_PC(RESET_PC),.TIMED_EXECUTION(FAST_CPU),.FETCH_DATA_PORT(1)) cpu (
 `ifdef GBK_SAVESTATE
         .state_request(state_cpu_request),.state_write(state_bus_write && state_reg_addr[15:8]==0 && state_reg_addr[7:0]<45),
@@ -406,6 +408,7 @@ module gba_bus #(
 `ifdef GBK_CPU_OVERLAP
         .research_fetch_pc(research_fetch_pc),
 `endif
+        .line_tag(cpu_line_tag),.fetch_line_match(cpu_line_match),
         .execution_enable(cpu_allow),.timing_code,.timing_thumb,.timing_exec,.timing_irq,.timing_internal_cycles,.timing_refill,.timing_hidden,
         .bus_valid(cpu_req), .bus_write(cpu_write), .bus_size(cpu_size),.bus_lock(cpu_bus_lock),
         .bus_addr(cpu_addr), .bus_wdata(cpu_wdata), .bus_rdata(cpu_rdata), .bus_fetch_rdata(mem_rdata),
@@ -487,7 +490,7 @@ module gba_bus #(
             cpu_size), .addr(cpu_addr),
         .wdata(cpu_wdata), .rdata(mem_rdata), .ready(mem_ready),
 `endif
-        .cart_req, .cart_addr, .cart_streaming, .cart_rdata, .cart_ready, .cart_line, .cart_line_valid,
+        .cart_req, .cart_addr, .cart_streaming, .cart_rdata, .cart_ready, .cart_line, .cart_line_valid, .cpu_line_tag, .cpu_line_match,
 `ifdef GBK_GAMEPAK_NATIVE_BUS
         .native_cart,.cart_write,.cart_size,.cart_wdata,
 `endif

@@ -248,12 +248,12 @@
     },
     {
       "path": "src/rtl/bus/gba_bus.sv",
-      "sha256": "6143a30d393691bb5b1fcc7d1a0a18cccd0834ddd51193d447ffd149d8a95403",
+      "sha256": "ed6a9a177d208bf30d5540652894569222ea00e0cc7d5875fb0e640d43dbcc12",
       "kind": "qualified-source"
     },
     {
       "path": "src/rtl/cpu/arm7tdmi_core.sv",
-      "sha256": "cfcc8e4e13a21776887fc71fea39717a082518b40511d37c48d55a9fc80d67e2",
+      "sha256": "efccb08e249c9ecfafdadafdb57ac09a46e14254c7b573f187884e918be77b7c",
       "kind": "qualified-source"
     },
     {
@@ -338,7 +338,7 @@
     },
     {
       "path": "src/rtl/memory/gba_memory_map.sv",
-      "sha256": "b19fd1edb810d6446a58aa889b43f7d70fb1496d7f2e5bcfcee049edc3434fdc",
+      "sha256": "04b0753432ff17e7baaa28a7e9d2324cdc2241a69ebcd235e6f4f7a0ee00cbea",
       "kind": "qualified-source"
     },
     {
