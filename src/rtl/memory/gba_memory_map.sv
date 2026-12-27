@@ -620,14 +620,15 @@ module gba_memory_map #(
     // Read-data selection for the hit path, without the tag compare. An
     // IWRAM read in read state 0 is ready exactly when it hits (no other
     // ready term applies there), and the read data is only used when ready.
-    wire iwram_cache_read=!write &&
+    // Nothing uses it during a store, so whether this is one stays off the path.
+    wire iwram_cache_read=
 `ifdef GBK_SAVESTATE
         iwram_lookup_enabled && iwram_lookup_addr[31:24]==8'h03 && read_state==0;
 `else
         addr[31:24]==8'h03 && read_state==0;
 `endif
 `ifdef GBK_SIM
-    always @(posedge clk) if(reset===1'b0 && ready===1'b1 && iwram_cache_read===1'b1 && iwram_cache_hit!==1'b1)
+    always @(posedge clk) if(reset===1'b0 && ready===1'b1 && write===1'b0 && iwram_cache_read===1'b1 && iwram_cache_hit!==1'b1)
         $fatal(1,"IWRAM read ready in read state 0 without a cache hit");
 `endif
     // Physical tags handle every mirror. A store only invalidates a matching
