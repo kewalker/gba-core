@@ -894,6 +894,7 @@ localparam CART_SAVE_ADDRESS_BITS=16;
 wire [CART_SAVE_ADDRESS_BITS-3:0] cart_parallel_word;
 wire [31:0] cart_parallel_wdata;
 wire [2:0] cart_parallel_result;
+wire flash_rom_bank,flash_cs1;
 wire flash_address_drive,flash_data_drive,flash_cs2,flash_rd,flash_wr;
 wire [15:0] flash_pin_address,flash_id;
 wire [CART_SAVE_ADDRESS_BITS-1:0] flash_address;
@@ -1013,7 +1014,7 @@ gba_gamepak_save #(.LINEAR_SAVE(CART_LINEAR_WRITEBACK)
     .backup_filled(cart_backup_filled),.backup_chunk_error(cart_backup_chunk_error),
     .write_lock(cart_parallel_lock),.reset_block(cart_parallel_reset_block),.busy(cart_parallel_busy),.import_done(cart_parallel_done),
     .import_ok(cart_parallel_ok),.result(cart_parallel_result),
-    .flash_request(flash_request),.flash_operation(flash_operation),
+    .flash_request(flash_request),.rom_bank(flash_rom_bank),.flash_operation(flash_operation),
     .flash_address(flash_address),.flash_wdata(flash_wdata),.flash_ready(media_ready),
     .flash_done(media_done),.flash_error(media_error),.flash_rdata(media_rdata),.flash_id(flash_id),
     .raw_read(cart_parallel_rd),.raw_write(cart_parallel_wr),.raw_address(cart_parallel_word),.raw_wdata(cart_parallel_wdata),
@@ -1050,7 +1051,7 @@ gba_gamepak_flash #(.LATCH_REQUEST(0),.LINEAR_SAVE(CART_LINEAR_WRITEBACK)
 `endif
     ) gamepak_flash(
 `ifdef GBK_GAMEPAK_FLASH128
-    .large_chip(cart_save_large),
+    .large_chip(cart_save_large),.rom_bank(flash_rom_bank),
 `endif
 `ifdef GBK_GAMEPAK_SHARED_EEPROM
     .clk(clk_74a),.enable(cart_save_enabled && cart_parallel_busy && !cart_eeprom_owner),
@@ -1062,7 +1063,7 @@ gba_gamepak_flash #(.LATCH_REQUEST(0),.LINEAR_SAVE(CART_LINEAR_WRITEBACK)
     .operation(flash_operation),.address(flash_address),.write_data(flash_wdata),.data_in(cart_tran_bank1),
     .ready(flash_ready),.done(flash_done),.error(flash_error),.read_data(flash_rdata),.chip_id(flash_id),
     .pin_address(flash_pin_address),.pin_data(flash_pin_data),.address_drive(flash_address_drive),
-    .data_drive(flash_data_drive),.cs2_n(flash_cs2),.rd_n(flash_rd),.wr_n(flash_wr));
+    .data_drive(flash_data_drive),.cs1_n(flash_cs1),.cs2_n(flash_cs2),.rd_n(flash_rd),.wr_n(flash_wr));
 gba_gamepak_save_backup #(.VARIABLE_PROFILE(CART_LINEAR_WRITEBACK),.USE_TIMEOUT_TICK(CART_LINEAR_SAVE),
     .STREAMING(1)
 `ifdef GBK_GAMEPAK_BACKUP_RING
@@ -1141,7 +1142,7 @@ assign {cart_save_pins,cart_save_high,cart_save_ad,cart_save_cs1,cart_save_cs2,c
 `ifdef GBK_GAMEPAK_SHARED_EEPROM
         cart_eeprom_owner ? {eeprom_pins,eeprom_high,eeprom_ad,eeprom_cs1,eeprom_cs2,eeprom_rd,eeprom_wr} :
 `endif
-        {flash_pin_data,flash_pin_address,flash_data_drive,flash_address_drive,1'b1,flash_cs2,flash_rd,flash_wr};
+        {flash_pin_data,flash_pin_address,flash_data_drive,flash_address_drive,flash_cs1,flash_cs2,flash_rd,flash_wr};
 `endif
 `ifdef GBK_GAMEPAK_CART_CLOCK
 // Read the cartridge's own clock once (gba_gamepak_clock_read), when the copy

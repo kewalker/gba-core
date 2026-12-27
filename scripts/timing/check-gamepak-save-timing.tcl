@@ -14,7 +14,7 @@ for {set bit 0} {$bit < 8} {incr bit} {
     lappend address_pins "cart_tran_bank2\[$bit\]" "cart_tran_bank3\[$bit\]"
     lappend data_pins "cart_tran_bank1\[$bit\]"
 }
-set control_pins {cart_tran_pin30 cart_tran_bank0[5] cart_tran_bank0[6] cart_tran_bank1_dir cart_tran_bank2_dir cart_tran_bank3_dir}
+set control_pins {cart_tran_pin30 cart_tran_bank0[4] cart_tran_bank0[5] cart_tran_bank0[6] cart_tran_bank1_dir cart_tran_bank2_dir cart_tran_bank3_dir}
 set outputs [concat $address_pins $data_pins $control_pins]
 if {$import_only} {
     set outputs [concat $address_pins {cart_tran_pin30 cart_tran_bank0[5] cart_tran_bank2_dir cart_tran_bank3_dir}]
@@ -30,7 +30,7 @@ proc check_pin {from to name} {
     if {[lindex $path 1] > $maximum} {set maximum [lindex $path 1]}
 }
 
-set pin_sources [get_registers {*gba_gamepak_flash:gamepak_flash|pin_address* *gba_gamepak_flash:gamepak_flash|pin_data* *gba_gamepak_flash:gamepak_flash|bus_active* *gba_gamepak_flash:gamepak_flash|read_strobe* *gba_gamepak_flash:gamepak_flash|write_strobe* *gba_gamepak_flash:gamepak_flash|writing*}]
+set pin_sources [get_registers {*gba_gamepak_flash:gamepak_flash|pin_address* *gba_gamepak_flash:gamepak_flash|pin_data* *gba_gamepak_flash:gamepak_flash|bus_active* *gba_gamepak_flash:gamepak_flash|save_select* *gba_gamepak_flash:gamepak_flash|rom_select* *gba_gamepak_flash:gamepak_flash|read_strobe* *gba_gamepak_flash:gamepak_flash|write_strobe* *gba_gamepak_flash:gamepak_flash|writing*}]
 set samples [get_registers {*gba_gamepak_flash:gamepak_flash|sample*}]
 if {$import_only} {
     set pin_sources [get_registers {*gba_gamepak_save_import:gamepak_import|*}]

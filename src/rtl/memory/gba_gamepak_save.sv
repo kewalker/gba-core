@@ -6,6 +6,13 @@
 // range, otherwise Flash uses half and a linear (SRAM) save a quarter. The
 // Flash engine below switches banks; the chip ID must match the capacity.
 //
+// Reproduction boards (BF5B, BF4B, BF6D) hold 128 KiB but switch banks through
+// the ROM bus, so a 128 KiB import identifies the chip before it reads. The
+// method found there (rom_bank) holds until the next import, and a commit
+// whose ID asks for the other one is refused: its import and backup would have
+// read one bank twice. Some of these chips have only 64 KiB, which then answers
+// for both banks. CONFIRM compares the banks, and such a chip is never written.
+//
 // FALLBACK_SAVE: when a commit is refused or fails after its pre-write backup
 // (unsupported chip, I/O or verify error), the working save is written to SD
 // through the same backup writer (backup_fallback names it CODE-unsaved.sav),
@@ -62,6 +69,7 @@ module gba_gamepak_save #(
     output reg import_ok=0,
     output reg [2:0] result=0,
     output wire flash_request,
+    output reg rom_bank=0,
     output reg [1:0] flash_operation,
     output wire [ADDRESS_BITS-1:0] flash_address,
     output wire [7:0] flash_wdata,
@@ -98,6 +106,7 @@ module gba_gamepak_save #(
     reg index_alone=0,index_wanted=0;
     reg [2:0] fallback_code=0;
     // EEPROM import trust: a matching confirmation read with some 0 data bit.
+    // With rom_bank: the banks differ, or the chip is blank.
     reg trusted=0,write_failed=0,data_zero=0;
     assign writeback_allowed=EEPROM_MEDIA && import_ok && trusted && !write_failed;
     wire in_fallback=FALLBACK_SAVE && pass==FALLBACK;
@@ -105,7 +114,9 @@ module gba_gamepak_save #(
     // An EEPROM sector is one 8-byte block; Flash sectors are 4 KiB, or the
     // 128-byte page an Atmel chip erases and writes in one step.
     wire paged=!eeprom_mode && !linear && !(LARGE_SAVE && large_save) && flash_id==16'h3d1f;
+    wire repro_id=LARGE_SAVE && (flash_id==16'h5bbf || flash_id==16'h4bbf || flash_id==16'h6dbf);
     wire [ADDRESS_BITS-1:0] sector_mask=eeprom_mode ? ADDRESS_BITS'(7) : paged ? ADDRESS_BITS'(127) :
+        rom_bank ? (flash_id==16'h6dbf ? ADDRESS_BITS'(32767) : ADDRESS_BITS'(2047)) :
         ADDRESS_BITS'({SECTOR_BITS{1'b1}});
     wire [ADDRESS_BITS-1:0] sector_base=cursor & ~sector_mask;
     wire sector_last=(cursor & sector_mask)==sector_mask;
@@ -118,7 +129,8 @@ module gba_gamepak_save #(
     wire last_sector=(cursor | sector_mask)==last_address;
     // 64 KiB: Macronix MX29L512, SST 39VF512, Panasonic MN63F805, Atmel AT29LV512.
     // 128 KiB: Macronix MX29L010, Sanyo LE26FV10N1TS (banked).
-    wire identify_ok=large_mode ? (flash_id==16'h09c2 || flash_id==16'h1362) :
+    // Reproduction 128 KiB: labelled SST49LF080A, SST25VF064C and SST39VF6401B.
+    wire identify_ok=rom_bank ? repro_id && trusted : large_mode ? (flash_id==16'h09c2 || flash_id==16'h1362) :
         (flash_id==16'h1cc2 || flash_id==16'hd4bf || flash_id==16'h3d1f || (LARGE_SAVE && flash_id==16'h1b32));
     wire [31:0] imported_word={flash_rdata,word_data[31:8]};
     localparam integer CHUNK_BITS=$clog2(BACKUP_CHUNK_BYTES);
@@ -143,7 +155,8 @@ module gba_gamepak_save #(
     assign reset_block=busy && (pass==CHECK_ID || pass==SCAN || pass==REWRITE || pass==VERIFY || in_fallback ||
         backup_defer);
     assign flash_request=enable && phase==REQUEST;
-    assign flash_address=cursor;
+    // The bank comparison reads the upper bank against the stored lower one.
+    assign flash_address=cursor ^ {rom_bank && pass==CONFIRM,{(ADDRESS_BITS-1){1'b0}}};
     assign flash_wdata=desired;
     assign raw_read=enable && phase==SRAM_READ && raw_idle;
     assign raw_write=enable && phase==SRAM_WRITE && raw_idle;
@@ -210,7 +223,7 @@ module gba_gamepak_save #(
         if(PRESERVE && guest_write && enable)index_wanted<=1;
         if(!enable)begin
             phase<=IDLE;busy<=0;import_done<=0;import_ok<=0;result<=0;backup_verified<=0;
-            trusted<=0;write_failed<=0;data_zero<=0;
+            trusted<=0;write_failed<=0;data_zero<=0;rom_bank<=0;
             preserving<=0;preserve_done<=0;index_owed<=0;indexing<=0;index_alone<=0;index_wanted<=0;
         end
         else if(busy && pass!=SNAPSHOT && raw_error)fail(IO_ERROR);
@@ -225,9 +238,9 @@ module gba_gamepak_save #(
                     (!eeprom_mode || (trusted && !write_failed && write_permitted))))begin
                 result<=0;busy<=1;cursor<=0;
                 if(import_start)begin
-                    pass<=IMPORT;trusted<=0;data_zero<=0;
-                    // EEPROM capacity is measured before the chip is read.
-                    access_flash(eeprom_mode ? IDENTIFY : READ);
+                    pass<=IMPORT;trusted<=0;data_zero<=0;rom_bank<=0;
+                    // EEPROM capacity and the 128 KiB bank method come first.
+                    access_flash(eeprom_mode || large_mode ? IDENTIFY : READ);
                 end
                 else begin pass<=SNAPSHOT;phase<=LOCK;end
             end else if(FALLBACK_SAVE && eeprom_mode && commit_start && import_done)begin
@@ -255,7 +268,7 @@ module gba_gamepak_save #(
                     else fail(IO_ERROR);
                 end
                 else case(flash_operation)
-                    IDENTIFY:if(pass==IMPORT)access_flash(READ);
+                    IDENTIFY:if(pass==IMPORT)begin rom_bank<=large_mode && !eeprom_mode && repro_id;access_flash(READ);end
                         else if(identify_ok)start_sector(SCAN,0);else fail(UNSUPPORTED);
                     ERASE:begin pass<=REWRITE;phase<=SRAM_READ;end
                     PROGRAM:if(sector_last)start_sector(VERIFY,sector_base);else advance_byte();
@@ -277,7 +290,7 @@ module gba_gamepak_save #(
                 if(pass==IMPORT)begin
                     // EEPROM imports are confirmed by a second full read.
                     if(last_byte)begin
-                        if(eeprom_mode)start_sector(CONFIRM,0);else finish(SUCCESS);
+                        if(eeprom_mode || rom_bank)start_sector(CONFIRM,0);else finish(SUCCESS);
                     end
                     else begin cursor<=cursor+1'b1;access_flash(READ);end
                 end else begin
@@ -287,10 +300,11 @@ module gba_gamepak_save #(
                     else access_flash(READ);
                 end
             end
-            COMPARE:if(EEPROM_MEDIA && pass==CONFIRM)begin
-                    // A second read that differs means unreliable contacts.
-                    if(flash_rdata!=desired)import_end(0);
-                    else if(last_byte)import_end(data_zero);
+            COMPARE:if((EEPROM_MEDIA || LARGE_SAVE) && pass==CONFIRM)begin
+                    // EEPROM: a second read that differs means unreliable
+                    // contacts. Banks: a difference shows that both exist.
+                    if(flash_rdata!=desired)import_end(rom_bank);
+                    else if(rom_bank ? &cursor[ADDRESS_BITS-2:0] : last_byte)import_end(data_zero ^ rom_bank);
                     else advance_byte();
                 end
                 else if(pass==VERIFY && flash_rdata!=desired)fail(VERIFY_ERROR);

@@ -103,7 +103,7 @@
     },
     {
       "path": "src/fpga/core/core_top.v",
-      "sha256": "165bec388c25b65c33ee5f0d25f1fa7ebc38241ddfd83a6e40776f59d4da0904",
+      "sha256": "b934d97bb3bf0d7f3b152454e262bbae072667ae1e8c8e19e1e513ac6b02522f",
       "kind": "qualified-source"
     },
     {
@@ -848,7 +848,7 @@
     },
     {
       "path": "src/rtl/memory/gba_gamepak_flash.sv",
-      "sha256": "677c150887843e0725aff296f70ba8a0e04205e2a0059fbd9af4f1d96023dc46",
+      "sha256": "c198d376c92bc9ea0f43c503609f20aaad5d07ca4e573d467f04e5b1a8cdf2d2",
       "kind": "qualified-source"
     },
     {
@@ -893,7 +893,7 @@
     },
     {
       "path": "src/rtl/memory/gba_gamepak_save.sv",
-      "sha256": "aac11c11a4efe473ba7b36245228877836c247df53bf2603c04fd0461c9c75d1",
+      "sha256": "26fd965d97c401bd386e3bb84b0aeb4aae4da0b68ca49134cb1cd4500c60e309",
       "kind": "qualified-source"
     },
     {

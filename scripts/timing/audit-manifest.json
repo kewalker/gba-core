@@ -232,7 +232,7 @@
     },
     {
       "path": "scripts/timing/check-gamepak-save-timing.tcl",
-      "sha256": "2dc6216e64aa9acd73db72f2506bb6e0b43f4f2b84fa77094290660b12fd3349"
+      "sha256": "3448819d65fbcfbb1e8c50e8f26386548d51c1e2a91307574e8bb8bc53f4d7d8"
     },
     {
       "path": "scripts/timing/check-gamepak-eeprom-timing.tcl",
