@@ -328,6 +328,9 @@ module gba_memory_map #(
     reg [31:3] rom_line_tag;
     wire rom_line_hit=!reset && !dma_active && req && !write && read_state==4'd0 &&
         rom_line_valid && addr[31:3]==rom_line_tag;
+    // Offer the word before the address is compared: with no read under way
+    // nothing else answers a ROM address, and the CPU takes it only on ready.
+    wire rom_line_select=rom_line_valid && read_state==4'd0;
     wire [31:0] rom_line_word=addr[2] ? cart_line[63:32] : cart_line[31:0];
     always_ff @(posedge clk)
         if(reset) rom_line_valid<=0;
@@ -348,17 +351,16 @@ module gba_memory_map #(
         native_cpu_response_valid ? native_cpu_response_data :
 `endif
         iwram_cache_read ? iwram_cache_data[iwram_cache_index] :
-        rom_line_hit ? rom_line_word :
         eeprom_cpu_read ? eeprom_word :
         cart_cpu_fast_ready ? cart_cpu_fast_data :
-        ewram_cpu_fast_ready ? ewram_cpu_fast_data : response_rdata;
+        ewram_cpu_fast_ready ? ewram_cpu_fast_data : rom_line_select ? rom_line_word : response_rdata;
 `else
     assign rdata=
 `ifdef GBK_GAMEPAK_NATIVE_BUS
         native_cpu_response_valid ? native_cpu_response_data :
 `endif
         eeprom_cpu_read ? eeprom_word : cart_cpu_fast_ready ? cart_cpu_fast_data :
-        ewram_cpu_fast_ready ? ewram_cpu_fast_data : response_rdata;
+        ewram_cpu_fast_ready ? ewram_cpu_fast_data : rom_line_select ? rom_line_word : response_rdata;
 `endif
     logic [3:0]  read_state;
     logic [31:0] pending_addr;
