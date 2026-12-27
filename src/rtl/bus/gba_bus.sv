@@ -91,6 +91,8 @@ module gba_bus #(
     output wire save_mem_oe_n, save_mem_we_n, save_mem_ub_n, save_mem_lb_n,
     input  logic [31:0] cart_rdata,
     input  logic        cart_ready,
+    input wire [63:0]   cart_line,
+    input wire          cart_line_valid,
     output logic        cart_req,
     output logic [31:0] cart_addr,
 `ifdef GBK_GAMEPAK_NATIVE_BUS
@@ -485,7 +487,7 @@ module gba_bus #(
             cpu_size), .addr(cpu_addr),
         .wdata(cpu_wdata), .rdata(mem_rdata), .ready(mem_ready),
 `endif
-        .cart_req, .cart_addr, .cart_streaming, .cart_rdata, .cart_ready,
+        .cart_req, .cart_addr, .cart_streaming, .cart_rdata, .cart_ready, .cart_line, .cart_line_valid,
 `ifdef GBK_GAMEPAK_NATIVE_BUS
         .native_cart,.cart_write,.cart_size,.cart_wdata,
 `endif

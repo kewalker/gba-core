@@ -465,6 +465,8 @@ module gba_system_top #(
 
     // Only the external cartridge guarantees registered ready and data in
     // execution_clk. Keep the reference cartridge's legacy response staging.
+    wire [63:0] cart_line;
+    wire cart_line_valid;
     gba_bus #(.RTC_PERSISTENCE(RTC_PERSISTENCE),.EEPROM(EEPROM),.EXTERNAL_SAVE(EXTERNAL_SAVE),.EARLY_CART_RESPONSE(EXTERNAL_CARTRIDGE),.EARLY_EWRAM_RESPONSE(EXTERNAL_EWRAM),.RESET_PC(RESET_PC), .EXTERNAL_EWRAM(EXTERNAL_EWRAM),
               .RENDER_SCHEDULER(RENDER_SCHEDULER), .NATIVE_TIMING(NATIVE_TIMING),
               .BLOCK_OAM(RENDER_SCHEDULER && NATIVE_TIMING),.FAST_CPU(FAST_CPU),.REGION_PROFILE(REGION_PROFILE),
@@ -502,7 +504,7 @@ module gba_system_top #(
         .save_mem_a,.save_mem_dq,.save_mem_oe_n,.save_mem_we_n,.save_mem_ub_n,.save_mem_lb_n,
         .bios_load_clk(cart_load_clk), .bios_load_reset(cart_load_reset), .bios_load_write, .bios_load_addr, .bios_load_wdata,
         .debug_restart_context, .debug_restart_valid,
-        .cart_rdata, .cart_ready, .cart_req, .cart_addr, .cart_streaming,
+        .cart_rdata, .cart_ready, .cart_line, .cart_line_valid, .cart_req, .cart_addr, .cart_streaming,
 `ifdef GBK_GAMEPAK_NATIVE_BUS
         .native_cart,.cart_write,.cart_size,.cart_wdata,
 `endif
@@ -702,7 +704,7 @@ module gba_system_top #(
                 .cpu_clk(execution_clk), .cpu_req(cache_cart_req), .cpu_addr(cart_addr),
                 .cpu_streaming(cart_streaming),
                 .profile_reset(reset_exec),.debug_profile(debug_rom_profile),
-                .cpu_rdata(cache_cart_rdata), .cpu_ready(cache_cart_ready),
+                .cpu_rdata(cache_cart_rdata), .cpu_ready(cache_cart_ready), .cpu_line(cart_line), .cpu_line_valid(cart_line_valid),
                 .cram_a, .cram_dq, .cram_wait,
                 .cram_clk, .cram_adv_n, .cram_cre,
                 .cram_ce0_n, .cram_ce1_n, .cram_oe_n, .cram_we_n,
@@ -727,6 +729,7 @@ module gba_system_top #(
                 .cpu_clk(execution_clk), .cpu_req(cache_cart_req), .cpu_addr(cart_addr),
                 .cpu_rdata(cache_cart_rdata), .cpu_ready(cache_cart_ready)
             );
+            assign cart_line=64'd0;assign cart_line_valid=1'b0;
             assign cram_a = 0;
             assign cram_dq = 16'hzzzz;
             assign cram_clk = 0;

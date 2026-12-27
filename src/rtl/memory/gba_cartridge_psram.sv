@@ -33,6 +33,10 @@ module gba_cartridge_psram #(
     output wire [319:0] debug_profile,
     output logic [31:0] cpu_rdata,
     output logic        cpu_ready,
+    // With cpu_ready: the aligned 8 bytes around cpu_rdata, when both words
+    // are known. Holds until the next answer.
+    output reg [63:0]   cpu_line,
+    output reg          cpu_line_valid,
     output logic [21:16] cram_a,
     inout  wire  [15:0] cram_dq,
     input  wire         cram_wait,
@@ -142,6 +146,8 @@ module gba_cartridge_psram #(
     reg [ENTRY_BITS*LINE_WORDS-1:0] cache_lookup,accepted_line_data;
     wire [TAG_BITS-1:0] lookup_tag;
     wire [31:0] lookup_data;
+    wire [63:0] lookup_line;
+    wire lookup_line_valid;
     wire cache_lookup_valid,sibling_valid;
     wire [TAG_BITS-1:0] fill_tag=req_addr_hold[ROM_WORD_BITS+1:2+CACHE_BITS];
     // Only one miss can be outstanding, so the line read for the lookup stays
@@ -161,6 +167,9 @@ module gba_cartridge_psram #(
         wire [ENTRY_BITS-1:0] fill_low=req_pair_hold || !req_addr_hold[2] ?
             {1'b1,fill_tag,resp_high_sync2,resp_low_sync2} : accepted_line_data[0+:ENTRY_BITS];
         assign lookup_data=req_addr_hold[2] ? cache_lookup[ENTRY_BITS+:32] : cache_lookup[31:0];
+        assign lookup_line={cache_lookup[ENTRY_BITS+:32],cache_lookup[31:0]};
+        // The requested word's own tag is checked for the hit itself.
+        assign lookup_line_valid=sibling_valid && cache_lookup[ENTRY_BITS+32+:TAG_BITS]==cache_lookup[32+:TAG_BITS];
         always_ff @(posedge cpu_clk)
             if(cache_clearing || cache_fill)
                 cache_words[cache_clearing ? clear_line : LINE_BITS'(fill_index >> 1)]<={
@@ -171,6 +180,8 @@ module gba_cartridge_psram #(
         assign cache_lookup_valid=cache_lookup[ENTRY_BITS-1];
         assign sibling_valid=0;
         assign lookup_data=cache_lookup[31:0];
+        assign lookup_line=64'd0;
+        assign lookup_line_valid=1'b0;
         always_ff @(posedge cpu_clk)
             if(cache_clearing || cache_fill)
                 cache_words[cache_clearing ? clear_line : fill_index]<={!cache_clearing,fill_tag,resp_high_sync2,resp_low_sync2};
@@ -438,6 +449,7 @@ module gba_cartridge_psram #(
         if (cpu_reset) begin
             cpu_ready <= 1'b0;
             cpu_rdata <= 0;
+            cpu_line<=0;cpu_line_valid<=0;
             req_toggle <= 1'b0;
             req_addr_hold <= 0;
             req_pair_hold<=0;accepted_line_data<=0;
@@ -535,6 +547,7 @@ module gba_cartridge_psram #(
                accepted_cache_ready && !cache_clearing &&
                accepted_epoch==epoch_seen && epoch_sync2==epoch_seen) begin
                 cpu_rdata<=lookup_data;cpu_ready<=1;
+                cpu_line<=lookup_line;cpu_line_valid<=lookup_line_valid;
                 cpu_waiting<=0;cached_word_valid<=1;
             end else begin
                 cached_word_valid<=0;
@@ -551,6 +564,8 @@ module gba_cartridge_psram #(
             resp_seen_cpu <= resp_sync3;
             cpu_rdata <= PAIR_MODE && req_addr_hold[2] ? {resp_pair_high_sync2,resp_pair_low_sync2} : {resp_high_sync2,resp_low_sync2};
             cpu_ready <= 1'b1;
+            cpu_line<={resp_pair_high_sync2,resp_pair_low_sync2,resp_high_sync2,resp_low_sync2};
+            cpu_line_valid<=PAIR_MODE && req_pair_hold;
             cpu_waiting <= 1'b0;
             cached_word_valid<=ENABLE_WORD_CACHE && cpu_req &&
                 cpu_addr[ROM_WORD_BITS+1:2]==req_addr_hold && accepted_epoch==epoch_seen && epoch_sync2==epoch_seen;

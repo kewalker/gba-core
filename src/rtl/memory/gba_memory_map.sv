@@ -113,6 +113,9 @@ module gba_memory_map #(
     output logic        cart_streaming,
     input  logic [31:0] cart_rdata,
     input  logic        cart_ready,
+    // The aligned 8 bytes around cart_rdata; tie the valid low without them.
+    input wire [63:0]   cart_line,
+    input wire          cart_line_valid,
     output logic        ppu_vram_write,
     output logic [15:0] ppu_vram_addr,
     output logic [15:0] ppu_vram_wdata,
@@ -316,6 +319,23 @@ module gba_memory_map #(
     wire cart_cpu_fast_ready=EARLY_CART_RESPONSE && read_state==4'd2 &&
         (cart_cpu_response_valid || (cart_port_busy && !cart_owner_dma && cart_ready));
     wire [31:0] cart_cpu_fast_data=cart_cpu_response_valid ? cart_response_data : cart_rdata;
+    // The ROM cache's last answer to the CPU, 8 bytes, stays on cart_line until
+    // the port takes another request. Code mostly runs straight on, so most
+    // fetches are answered from it in their own clock instead of making the
+    // trip to the cache again. ROM does not change while the guest runs. The
+    // two lines that hold GPIO registers are never kept.
+    reg rom_line_valid=0;
+    reg [31:3] rom_line_tag;
+    wire rom_line_hit=!reset && !dma_active && req && !write && read_state==4'd0 &&
+        rom_line_valid && addr[31:3]==rom_line_tag;
+    wire [31:0] rom_line_word=addr[2] ? cart_line[63:32] : cart_line[31:0];
+    always_ff @(posedge clk)
+        if(reset) rom_line_valid<=0;
+        else if(cart_port_busy) begin
+            rom_line_valid<=EARLY_CART_RESPONSE && cart_line_valid===1'b1 && cart_ready && !cart_owner_dma &&
+                read_state==4'd2 && !dma_active && !cart_cpu_response_valid && pending_addr[24:4]!=21'h0c;
+            rom_line_tag<=pending_addr[31:3];
+        end
     // EWRAM also returns registered data. Only the CPU-owned read may use
     // this completion; DMA responses and stores keep their existing path.
     wire ewram_cpu_fast_ready=EARLY_EWRAM_RESPONSE && EXTERNAL_EWRAM &&
@@ -328,6 +348,7 @@ module gba_memory_map #(
         native_cpu_response_valid ? native_cpu_response_data :
 `endif
         iwram_cache_read ? iwram_cache_data[iwram_cache_index] :
+        rom_line_hit ? rom_line_word :
         eeprom_cpu_read ? eeprom_word :
         cart_cpu_fast_ready ? cart_cpu_fast_data :
         ewram_cpu_fast_ready ? ewram_cpu_fast_data : response_rdata;
@@ -1263,7 +1284,7 @@ module gba_memory_map #(
 `ifdef GBK_GAMEPAK_NATIVE_BUS
                    native_cpu_access ? (req && native_cpu_response_valid) :
 `endif
-                   cart_cpu_fast_ready || ewram_cpu_fast_ready ||
+                   cart_cpu_fast_ready || ewram_cpu_fast_ready || rom_line_hit ||
 `ifdef GBK_POCKET
                    iwram_cache_hit ||
 `endif
@@ -1336,7 +1357,7 @@ module gba_memory_map #(
                     // Graphics DMA streams should not displace CPU ROM code.
                     // Latch the hint with the address until this owner retires.
                     cart_streaming <= debug_dma_destination[31:24] == 8'h06;
-                end else if (!dma_active && req && !write && hit_cart && read_state != 4'd3) begin
+                end else if (!dma_active && req && !write && hit_cart && read_state != 4'd3 && !rom_line_hit) begin
                     cart_port_busy <= 1;
                     cart_owner_dma <= 0;
                     cart_streaming <= 0;
@@ -2109,7 +2130,7 @@ module gba_memory_map #(
             pending_addr <= addr;
             if(hit_gpio)read_state<=4'd14;
             else if (hit_eeprom) read_state <= 4'd13;
-            else if (hit_cart) read_state <= 3'd2;
+            else if (hit_cart) begin if(!rom_line_hit) read_state <= 3'd2; end
             else if (hit_flash) read_state <= 4'd12;
             else if (hit_ewram && EXTERNAL_EWRAM) read_state <= 3'd4;
             // The request edge clocks the BIOS address and its output has no
