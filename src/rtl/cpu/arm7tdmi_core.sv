@@ -1046,8 +1046,12 @@ module arm7tdmi_core #(
     // Compare every address fetch_pc can take, all registers, and select the
     // answer as fetch_pc selects the address. Comparing the selected address
     // behind the bus's own muxes was the CPU clock's longest path.
-    wire line_pending=pending_fetch_pc[31:3]==line_tag,line_decode=d_next[31:3]==line_tag;
-    wire line_execute=pc_seq[31:3]==line_tag,line_restart=r[15][31:3]==line_tag;
+    wire line_pending=pending_fetch_pc[31:3]==line_tag,line_restart=r[15][31:3]==line_tag;
+`ifdef GBK_CPU_OVERLAP
+    wire line_decode=d_next[31:3]==line_tag,line_execute=pc_seq[31:3]==line_tag;
+`else
+    wire line_decode=line_restart,line_execute=line_restart; // overlap_pc is r[15]
+`endif
     assign fetch_line_match=!data_cycle && !block_cycle && !swap_active && (instr_fetch_pending ? line_pending :
         TIMED_EXECUTION && (exec_pending || decode_pending || load_finish) ?
             (decode_pending ? line_decode : line_execute) : line_restart);
