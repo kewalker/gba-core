@@ -708,6 +708,25 @@ module gba_memory_map #(
         ;
     wire [31:0] flash_rdata;
     wire flash_ready;
+    // DMA 1-3 read the save chip through the CPU's port, a byte filling every
+    // lane. The port is taken a clock after the CPU leaves it, and the byte is
+    // held until the DMA's own cycle accepts it. DMA writes do not reach it.
+    wire dma_save_read=dma_engine_req && !dma_write && dma_addr[31:25]==7'h07
+`ifdef GBK_GAMEPAK_NATIVE_BUS
+        && !native_cart
+`endif
+        ;
+    reg dma_save_port=0,dma_save_valid=0;
+    reg [7:0] dma_save_data;
+    wire dma_save_request=dma_save_port && dma_save_read && !dma_save_valid;
+    always_ff @(posedge clk) begin
+        dma_save_port<=!reset && dma_save_read;
+        if(reset || !dma_save_read || (dma_req && dma_save_valid)) dma_save_valid<=0;
+        else if(dma_save_request && flash_ready) begin dma_save_valid<=1;dma_save_data<=flash_rdata[7:0];end
+    end
+    wire flash_req=dma_active ? dma_save_request : req && hit_flash && read_state != 4'd3;
+    wire flash_write=write && !dma_save_port;
+    wire [31:0] flash_addr=dma_save_port ? dma_addr : addr;
     wire [31:0] flash_load_rdata,eeprom_load_rdata;
 `ifdef GBK_SAVESTATE
     wire state_raw_active=state_save_raw_access===1'b1;
@@ -784,8 +803,8 @@ module gba_memory_map #(
         .state_wdata(state_reg_wdata),.state_valid(state_flash_valid),.state_rdata(state_flash_rdata),
         .state_host_idle(state_flash_host_idle),.state_host_done(state_flash_host_done),
 `endif
-        .clk, .reset, .req(req && hit_flash && !dma_active && read_state != 4'd3),
-        .write, .size, .save_sram, .save_flash512, .addr, .wdata, .rdata(flash_rdata), .ready(flash_ready),
+        .clk, .reset, .req(flash_req),
+        .write(flash_write), .size, .save_sram, .save_flash512, .addr(flash_addr), .wdata, .rdata(flash_rdata), .ready(flash_ready),
 `ifdef GBK_SAVESTATE
         .load_read(save_load_read && !state_host_eeprom),
 `else
@@ -824,8 +843,8 @@ module gba_memory_map #(
         .state_wdata(state_reg_wdata),.state_valid(state_flash_valid),.state_rdata(state_flash_rdata),
         .state_host_read(save_load_read && !state_host_eeprom),.state_host_idle(state_flash_host_idle),.state_host_done(state_flash_host_done),
 `endif
-        .clk, .reset, .req(req && hit_flash && !dma_active && read_state != 4'd3),
-        .write, .size, .save_sram, .save_flash512, .addr, .wdata, .rdata(flash_rdata), .ready(flash_ready),
+        .clk, .reset, .req(flash_req),
+        .write(flash_write), .size, .save_sram, .save_flash512, .addr(flash_addr), .wdata, .rdata(flash_rdata), .ready(flash_ready),
         .load_clk(bios_load_clk), .load_write(save_load_write === 1'b1
 `ifdef GBK_SAVESTATE
             && (!state_raw_active || !state_host_eeprom)
@@ -1653,8 +1672,9 @@ module gba_memory_map #(
         // Nothing answers a DMA write to ROM, or a DMA to the save and unused
         // regions. The transfer still finishes: waiting would hold the CPU
         // forever (mGBA suite, memory and DMA tests).
-        if (dma_write ? dma_addr[31:24]==8'h01 || dma_addr[31:24]>=8'h08 : dma_addr[31:24]>=8'h0e)
+        if (dma_write ? dma_addr[31:24]==8'h01 || dma_addr[31:24]>=8'h08 : dma_addr[31:28]!=0)
             dma_ready_signal = dma_req;
+        if(!dma_write && dma_addr[31:25]==7'h07) dma_ready_signal = dma_req && dma_save_valid;
         if(dma_hit_eeprom) dma_ready_signal=dma_req && eeprom_ready;
 `ifdef GBK_GAMEPAK_NATIVE_BUS
         if(native_dma_access)dma_ready_signal=dma_req && cart_dma_response_valid;
@@ -1888,11 +1908,11 @@ module gba_memory_map #(
             dma_full_word = BLOCK_OAM ? oam_cpu_rdata : oam[dma_addr[9:2]];
     end
 
-    // BIOS, unused and save addresses do not answer DMA reads (channel 0
-    // cannot reach ROM either: its address has no such bit). The DMA then
+    // BIOS and unused addresses do not answer DMA reads (channel 0 cannot
+    // reach ROM or the save chip either: its address has no such bit). The DMA then
     // stores the value it read last, a halfword filling both halves.
     reg [31:0] dma_last_read;
-    wire dma_read_open=dma_addr[31:25]==0 || dma_addr[31:24]>=8'h0e;
+    wire dma_read_open=dma_addr[31:25]==0 || dma_addr[31:28]!=0;
     always_ff @(posedge clk)
         if(reset) dma_last_read<=0;
         else if(dma_req && !dma_write && dma_ready_signal && !dma_read_open)
@@ -1901,6 +1921,7 @@ module gba_memory_map #(
         dma_mem_rdata = dma_size == 2'b01 ?
             (dma_addr[1] ? {16'b0,dma_full_word[31:16]} : {16'b0,dma_full_word[15:0]}) : dma_full_word;
         if(dma_read_open) dma_mem_rdata = dma_size==2'b01 ? {16'd0,dma_last_read[15:0]} : dma_last_read;
+        if(dma_addr[31:25]==7'h07) dma_mem_rdata=dma_size==2'b01 ? {16'd0,{2{dma_save_data}}} : {4{dma_save_data}};
         if(dma_hit_eeprom) dma_mem_rdata={31'd0,eeprom_bit};
 `ifdef GBK_POCKET
 `ifdef GBK_DMA_WORD_REUSE

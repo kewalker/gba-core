@@ -338,7 +338,7 @@
     },
     {
       "path": "src/rtl/memory/gba_memory_map.sv",
-      "sha256": "1fd5bbfe0ea488864ba7f433284712c93ab7a7aec13c39188b70fb7e1c4e193d",
+      "sha256": "c84a1ad65e0ed4ec12f9ed1fb49b575810c3119649155a56e3c354e252c9d964",
       "kind": "qualified-source"
     },
     {
