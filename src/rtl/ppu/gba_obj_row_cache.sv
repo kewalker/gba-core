@@ -148,7 +148,9 @@ module gba_obj_row_cache #(parameter EXTERNAL_OAM=0, WORD_READS=0, VIDEO_CDC=0, 
         assign line_y=y;
         assign begin_line=line_y!=seen_y;
     end endgenerate
-    wire replace_pixel=sampled_index!=0 && !window_object &&
+    // A zero nibble is transparent in 4bpp whatever its palette bits say.
+    wire sampled_opaque=sampled_index[3:0]!=0 || (eight_bpp && sampled_index[7:4]!=0);
+    wire replace_pixel=sampled_opaque && !window_object &&
         (previous_pixel[7:0]==0 || object_priority<previous_pixel[9:8]);
     always @(posedge clk) begin
         // An aborted line never consumes these affine intermediates. Keep
@@ -171,7 +173,7 @@ module gba_obj_row_cache #(parameter EXTERNAL_OAM=0, WORD_READS=0, VIDEO_CDC=0, 
         display_pixel<=pixels[display_addr];
         if(!render_reset && !begin_line) begin
             if(state==CLEAR) pixels[engine_addr]<=0;
-            else if(state==WRITE_PIXEL && sampled_index!=0) begin
+            else if(state==WRITE_PIXEL && sampled_opaque) begin
                 if(window_object) pixels[engine_addr]<={previous_pixel[11],1'b1,previous_pixel[9:0]};
                 else if(replace_pixel)
                     pixels[engine_addr]<={semi_object,previous_pixel[10],object_priority,sampled_index};
@@ -307,15 +309,13 @@ module gba_obj_row_cache #(parameter EXTERNAL_OAM=0, WORD_READS=0, VIDEO_CDC=0, 
     wire [3:0] sample_nibble=cached_data[nibble_offset*4+:4];
     wire [7:0] response_byte=tile_word_data[byte_offset*8+:8];
     wire [3:0] response_nibble=tile_word_data[nibble_offset*4+:4];
-    // In 8bpp the byte already represents transparent index zero. In 4bpp
-    // only the palette prefix needs masking when the nibble is zero.
-    wire [7:0] sample_palette_index=eight_bpp ? sample_byte :
-        {(sample_nibble!=0 ? palette_bank : 4'd0),sample_nibble};
+    // A transparent 4bpp pixel keeps its palette bits: it is never written, and
+    // clearing them here put a nibble select and a zero test in one clock.
+    wire [7:0] sample_palette_index=eight_bpp ? sample_byte : {palette_bank,sample_nibble};
     // Decode both possible texels before selecting the capture state. This
     // avoids state decode -> 32-bit source mux -> nibble extraction -> zero
     // detection in a single render clock. No fetch or pixel state is added.
-    wire [7:0] response_palette_index=eight_bpp ? response_byte :
-        {(response_nibble!=0 ? palette_bank : 4'd0),response_nibble};
+    wire [7:0] response_palette_index=eight_bpp ? response_byte : {palette_bank,response_nibble};
     // Store the 8bpp coordinate tag at either read width. A 4bpp word
     // covers twice as many pixels, so its match ignores the low tag bit.
     // Colour depth is constant until GEOMETRY invalidates the tag.

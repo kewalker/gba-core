@@ -468,7 +468,7 @@
     },
     {
       "path": "src/rtl/ppu/gba_obj_row_cache.sv",
-      "sha256": "817cd1c39b67fff8dfc6a6e5fab2d6f152d73ca6e8b98e121a6c1b6d8c774b9b",
+      "sha256": "3e9445d871719011a21d0a1b60aea5f80a5568814637b0b85edd6a528c664428",
       "kind": "qualified-source"
     },
     {
