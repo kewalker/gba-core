@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.0 — 2026-12-29
+
+- **Faster fast-forward in busy scenes**: the core now fetches game code
+  faster. In a simulated test of a busy Mother 3 scene, Max went from about
+  2.3x to 2.6x. Normal speed looks the same.
+- **Accuracy**: DMA from the cartridge now behaves as on a GBA, including reads
+  of the save chip. In the public mGBA test suite, DMA went from 1,112 to all
+  1,244 tests and memory from 1,474 to 1,510 of 1,552.
+
+Saves, settings, Memories and sidecars from 0.7.0 carry over unchanged.
+
 ## 0.7.0 — 2026-12-26
 
 - **More accurate timing**: timers, interrupts and instructions now run much

@@ -1,7 +1,7 @@
 # GBA by BitBird
 
 A Game Boy Advance core for Analogue Pocket. Play your GBA cartridges or ROMs
-from the SD card. Version **0.7.0**.
+from the SD card. Version **0.8.0**.
 
 ## Features
 

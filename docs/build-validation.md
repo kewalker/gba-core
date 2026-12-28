@@ -1,3 +1,31 @@
+# 0.8.0 full-feature rebuild
+
+Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with
+fitter seed 7. Minimum setup slack was +0.251 ns and minimum hold slack was
++0.125 ns, using 18,100 ALMs. All 27 physical audits passed, and every clock
+crossing is on the reviewed list. The bitstream is the hardware-tested
+development candidate. See the
+[0.8.0 build receipt](build-validation-0.8.0-receipt.json).
+
+Source changes from 0.7.0: the CPU takes instructions from the ROM cache's last
+8 bytes in the clock it asks; a DMA's ROM source always steps forward; DMA 1-3
+can read the save chip; save writes for reproduction boards that answer BF5B,
+BF4B or BF6D, with every 128 KiB Flash chip identified before its save is read;
+shorter paths in the sprite cache, display memory and IWRAM read select. Three
+of the six seeds tried met timing.
+
+Simulation: 248 benches, and 168 public accuracy tests with none lost against
+the previous development build; the whole-machine Memories roundtrip; and
+Mother 3, The Minish Cap, Aria of Sorrow, Pokemon Emerald and a Metroid game at
+normal speed, with every answer from the kept ROM bytes checked against the ROM.
+Reproduction save chips ran on chip models only.
+
+On Pocket, the final image: Pokemon Ruby and Emerald cartridges loaded their
+saves and kept a new one across a relaunch; sleep and wake, also during
+fast-forward in Golden Sun; older and new Memories; Mother 3 in fast-forward at
+Max; and normal play. The dock, the link cable and reproduction cartridges were
+not tested.
+
 # 0.7.0 full-feature rebuild
 
 Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with

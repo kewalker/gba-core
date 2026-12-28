@@ -1,4 +1,4 @@
-# Known limitations — 0.7.0
+# Known limitations — 0.8.0
 
 - Compatibility is supported by the reported hardware tests and development
   regressions, not an exhaustive all-games claim. CPU, video, audio and unusual
@@ -34,6 +34,9 @@
 - Play Cartridge depends on clean cartridge contacts. Dirty contacts can stop
   a cartridge starting, make a save read wrongly or make a write fail (the
   save then goes to `<CODE>-unsaved.sav`); clean them before reporting a bug.
+- Play Cartridge can write the save chips of some reproduction cartridges (chip
+  IDs BF5B, BF4B and BF6D). This passed simulation but has not been tried on a
+  real cartridge.
 - Loading a Memory keeps the game's current save. A save made in the game
   after loading an older Memory replaces the newer one.
 - The link cable's reconnection after sleep or a Memory load passed
