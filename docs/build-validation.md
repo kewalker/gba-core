@@ -1,3 +1,24 @@
+# 0.8.1 full-feature rebuild
+
+Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with
+fitter seed 7. Minimum setup slack was +0.444 ns and minimum hold slack was
++0.125 ns, using 18,108 ALMs. All 27 physical audits passed, and every clock
+crossing is on the reviewed list. The bitstream is the hardware-tested
+development candidate. See the
+[0.8.1 build receipt](build-validation-0.8.1-receipt.json).
+
+Source change from 0.8.0: a ROM has a clock if it names Nintendo's clock
+library, as before, or once it has sent the clock chip a whole command.
+
+Simulation: 249 benches, one of them new for this change, with none lost; 146
+public accuracy tests with the same results as 0.8.0; and the start of Pokemon
+Radical Red 4.1, which has no library name and read the right date and time.
+
+On Pocket, the final image: Pokemon Radical Red 4.1 had a working clock, also
+after sleep and a relaunch, and kept a save and a Memory; an official Pokemon
+game's clock and save, and an older Memory, still worked. The dock, the link
+cable and reproduction cartridges were not tested.
+
 # 0.8.0 full-feature rebuild
 
 Quartus Prime Lite 18.1 compiled the full-feature public FPGA source with

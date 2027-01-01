@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.1 — 2027-01-01
+
+- **ROM hack clocks**: games that use their own clock code now get a working
+  clock. Seen with Pokémon Radical Red 4.1. Before, the clock only worked in
+  games containing Nintendo's own clock library.
+- **Installation guide**: the core needs Pocket firmware 1.2 or later; the
+  guide said 1.1.
+
+Saves, settings, Memories and sidecars from 0.8.0 carry over unchanged.
+
 ## 0.8.0 — 2026-12-29
 
 - **Faster fast-forward in busy scenes**: the core now fetches game code
