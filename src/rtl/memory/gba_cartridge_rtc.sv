@@ -27,6 +27,8 @@ module gba_cartridge_rtc #(parameter integer CLOCK_HZ=61440000, parameter RTC_PE
     input wire [1:0] size,
     output wire [31:0] rdata,
     output reg read_enable=0,
+    // The last whole command was one of the clock chip's.
+    output wire commanded,
     output reg irq=0
 );
     // One free-running prescaler serves the calendar and the persistence
@@ -188,6 +190,7 @@ module gba_cartridge_rtc #(parameter integer CLOCK_HZ=61440000, parameter RTC_PE
     reg [7:0] command_shift=0,command=0;
     reg [6:0] bits=0;
     reg command_active=0,sio_out=1;
+    assign commanded=command[7:4]==4'h6;
     reg [55:0] shift_data=0;
 `ifdef GBK_SAVESTATE
     wire state_frozen=state_hold===1'b1;

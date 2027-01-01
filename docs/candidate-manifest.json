@@ -288,7 +288,7 @@
     },
     {
       "path": "src/rtl/memory/gba_cartridge_rtc.sv",
-      "sha256": "70bd835223b29c5932b2351e44848146cf30b9a4b7a618f8f2679cf91c24fb6c",
+      "sha256": "9b9f47cf92d454e0ba7db77f94ff14275a0c97cdfeb959c33090c7082e1c73f1",
       "kind": "qualified-source"
     },
     {
@@ -338,7 +338,7 @@
     },
     {
       "path": "src/rtl/memory/gba_memory_map.sv",
-      "sha256": "6e5bdd7916ab1880ab0b8350a3d21f333c8a27aa93dbb1efa3ceb24bf8ec23e3",
+      "sha256": "485ed12365846769fe8d81b7bc0fb6215860b7c1465796623612018635c1b886",
       "kind": "qualified-source"
     },
     {

@@ -703,16 +703,24 @@ module gba_memory_map #(
     wire dma_hit_eeprom=eeprom_selected && eeprom_address(dma_addr);
     (* altera_attribute="-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] rtc_enable_sync=0;
     always @(posedge clk)rtc_enable_sync<={rtc_enable_sync[0],cart_rtc===1'b1};
-    wire gpio_read_enable,cartridge_irq;
+    wire gpio_read_enable,cartridge_irq,rtc_commanded;
+    // A ROM that names Nintendo's clock library has a clock. So does one that
+    // sends the clock chip a whole command: many ROM hacks drive it with code
+    // of their own. The chip hears every write to its pins, but until then
+    // reads and its interrupt stay hidden. The command is part of a Memory,
+    // so a restored game keeps its clock.
+    reg rtc_present=0;
+    always @(posedge clk)rtc_present<=rtc_enable_sync[1] || rtc_commanded;
     wire [31:0] gpio_rdata;
     reg gpio_write_q=0;
     reg [31:0] gpio_addr_q=0,gpio_wdata_q=0;
     reg [1:0] gpio_size_q=0;
-    wire hit_gpio=rtc_enable_sync[1] && addr[31:25]>=7'h04 && addr[31:25]<=7'h06 &&
+    wire gpio_address=addr[31:25]>=7'h04 && addr[31:25]<=7'h06 &&
 `ifdef GBK_GAMEPAK_NATIVE_BUS
         !native_cart &&
 `endif
-        (addr[24:2]==23'h31 || addr[24:2]==23'h32) && (write || gpio_read_enable);
+        (addr[24:2]==23'h31 || addr[24:2]==23'h32);
+    wire hit_gpio=rtc_present && gpio_address && (write || gpio_read_enable);
     gba_cartridge_rtc #(.RTC_PERSISTENCE(RTC_PERSISTENCE),.CLOCK_HZ(FAST_CPU ? 61440000 : 12288000)) rtc(
 `ifdef GBK_SAVESTATE
         .state_hold,.state_write(state_reg_write && state_reg_addr>=16'h0a00 && state_reg_addr<=16'h0a03),
@@ -724,13 +732,13 @@ module gba_memory_map #(
         .persistence_operation(rtc_persistence_operation),.persistence_payload(rtc_persistence_payload),
         .persistence_acknowledge(rtc_persistence_acknowledge),.persistence_reply(rtc_persistence_reply),
         .bus_write(gpio_write_q),.addr(gpio_write_q ? gpio_addr_q : pending_addr),
-        .wdata(gpio_wdata_q),.size(gpio_size_q),.rdata(gpio_rdata),.read_enable(gpio_read_enable),.irq(cartridge_irq));
+        .wdata(gpio_wdata_q),.size(gpio_size_q),.rdata(gpio_rdata),.read_enable(gpio_read_enable),.commanded(rtc_commanded),.irq(cartridge_irq));
     // CPU writes to the cartridge GPIO (RTC pins) land one clock after the
     // request: the RTC is bit-banged by separate instructions, and its reads
     // use the registered pending address (read state 14), never in the
     // landing clock; the live request address is not needed.
     always_ff @(posedge clk) begin
-        gpio_write_q<=!reset && req && write && hit_gpio && !dma_active;
+        gpio_write_q<=!reset && req && write && gpio_address && !dma_active;
         gpio_addr_q<=addr;gpio_wdata_q<=wdata;gpio_size_q<=size;
     end
     wire hit_cart  = (addr[31:24] >= 8'h08) && (addr[31:24] <= 8'h0D) && !hit_eeprom && !hit_gpio
@@ -1837,7 +1845,7 @@ module gba_memory_map #(
         .addr(cpu_io_write_sel ? io_write_addr : pending_addr), .wdata(io_write_data), .size(io_write_size),
         .debug_ie_if(runtime_ie_if), .debug_ime(runtime_ime),
         .vblank_irq, .hblank_irq, .vcount_irq, .timer_irq, .dma_irq(dma_completion_irq),
-        .keypad_irq,.serial_irq,.gamepak_irq(cartridge_irq && rtc_enable_sync[1]),.stop_wake,
+        .keypad_irq,.serial_irq,.gamepak_irq(cartridge_irq && rtc_present),.stop_wake,
         .rdata(interrupt_rdata), .ready(interrupt_ready), .irq(irq_request), .halt_wake(halt_wake)
     );
 
